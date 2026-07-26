@@ -16,6 +16,8 @@ import {
   threeMfBlob,
 } from "../lib/geometry";
 import {
+  defaultModeSettings,
+  modePaths,
   sampleProject,
   type DesignerMode,
   type LibraryDefinition,
@@ -23,6 +25,7 @@ import {
   type PanelProject,
 } from "../lib/model";
 import { EditorShell } from "./editor/EditorShell";
+import { MountWizard, type MountWizardSettings } from "./MountWizard";
 
 const mountLabels: Record<ComponentMountType, string> = {
   standoffs: "PCB sloupky",
@@ -45,21 +48,22 @@ const slug = (value: string) =>
     .replace(/^-|-$/g, "") || "panel";
 
 function normalizeProject(data: Partial<PanelProject>): PanelProject {
-  const fresh = sampleProject();
+  const validMode = ([
+    "frontPanel",
+    "internalPanel",
+    "componentMount",
+    "rackPanel",
+    "template",
+  ].includes(String(data.projectType))
+    ? data.projectType
+    : "frontPanel") as DesignerMode;
+  const fresh = sampleProject(validMode);
   if (!data.panel || !Array.isArray(data.elements)) throw new Error("Neplatný projekt");
   return {
     ...fresh,
     id: data.id ?? fresh.id,
     name: data.name ?? fresh.name,
-    projectType: ([
-      "frontPanel",
-      "internalPanel",
-      "componentMount",
-      "rackPanel",
-      "template",
-    ].includes(String(data.projectType))
-      ? data.projectType
-      : "frontPanel") as DesignerMode,
+    projectType: validMode,
     panel: { ...fresh.panel, ...data.panel },
     manufacturing: { ...fresh.manufacturing, ...data.manufacturing },
     editor: { ...fresh.editor, ...data.editor },
@@ -69,7 +73,15 @@ function normalizeProject(data: Partial<PanelProject>): PanelProject {
     constructionGeometry: data.constructionGeometry ?? [],
     constraints: data.constraints ?? [],
     customComponents: data.customComponents ?? [],
-    version: 6,
+    modeSettings: {
+      ...defaultModeSettings(),
+      ...data.modeSettings,
+      internal: { ...defaultModeSettings().internal, ...data.modeSettings?.internal },
+      mount: { ...defaultModeSettings().mount, ...data.modeSettings?.mount },
+      rack: { ...defaultModeSettings().rack, ...data.modeSettings?.rack },
+      template: { ...defaultModeSettings().template, ...data.modeSettings?.template },
+    },
+    version: 7,
   };
 }
 
@@ -152,9 +164,11 @@ function CustomComponentModal({
 function ExportModal({
   project,
   close,
+  onSuccess,
 }: {
   project: PanelProject;
   close: () => void;
+  onSuccess: (message: string) => void;
 }) {
   const [format, setFormat] = useState<"stl" | "3mf">("3mf");
   const [busy, setBusy] = useState(false);
@@ -169,13 +183,26 @@ function ExportModal({
     setBusy(true);
     try {
       let blob: Blob;
-      if (project.mounts.length) {
+      if (project.mounts.length || project.projectType !== "frontPanel") {
         const base = process.env.NEXT_PUBLIC_PANELFORGE_API ?? "http://localhost:8000";
-        const response = await fetch(`${base}/api/generate/${format}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ project }),
-        });
+        const controller = new AbortController();
+        const requestTimer = setTimeout(() => controller.abort(), 10_000);
+        let response: Response;
+        try {
+          response = await fetch(`${base}/api/generate/${format}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ project }),
+            signal: controller.signal,
+          });
+        } catch (error) {
+          if (error instanceof DOMException && error.name === "AbortError") {
+            throw new Error("CAD backend neodpověděl do 10 sekund.");
+          }
+          throw error;
+        } finally {
+          clearTimeout(requestTimer);
+        }
         if (!response.ok) {
           throw new Error(
             (await response.json().catch(() => null))?.detail ??
@@ -187,6 +214,7 @@ function ExportModal({
         blob = format === "stl" ? stlBlob(project) : threeMfBlob(project);
       }
       download(blob, `${slug(project.name)}.${format}`);
+      onSuccess(`Export ${format.toUpperCase()} byl připraven.`);
       close();
     } catch (error) {
       alert(error instanceof Error ? error.message : "Export selhal.");
@@ -232,31 +260,57 @@ function ExportModal({
   );
 }
 
-export function PanelForge() {
-  const [project, setProject] = useState<PanelProject>(() => {
-    const fresh = sampleProject();
-    if (typeof window === "undefined") return fresh;
-    const raw = localStorage.getItem("panelforge-project");
-    if (!raw) return fresh;
-    try {
-      return normalizeProject(JSON.parse(raw));
-    } catch {
-      return fresh;
-    }
-  });
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+export function PanelForge({ initialMode = "frontPanel" }: { initialMode?: DesignerMode }) {
+  const [project, setProject] = useState<PanelProject>(() => sampleProject(initialMode));
+  const [hydrated, setHydrated] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>(() =>
+    initialMode === "componentMount" && project.elements[0] ? [project.elements[0].id] : [],
+  );
   const [view, setView] = useState<"2d" | "3d">("2d");
   const [exporting, setExporting] = useState(false);
   const [customizing, setCustomizing] = useState(false);
+  const [wizard, setWizard] = useState<ComponentMountType | null>(null);
+  const [status, setStatus] = useState("Projekt je připraven.");
   const file = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    const timer = setTimeout(() => {
+      try {
+        const rawProjects = localStorage.getItem("panelforge-projects");
+        const projects = rawProjects ? JSON.parse(rawProjects) as Partial<Record<DesignerMode, PanelProject>> : {};
+        const legacy = localStorage.getItem("panelforge-project");
+        const candidate = projects[initialMode] ?? (legacy ? JSON.parse(legacy) : null);
+        if (candidate && (!candidate.projectType || candidate.projectType === initialMode)) {
+          setProject(normalizeProject(candidate));
+        }
+      } catch {
+        setStatus("Starší uložený projekt nebylo možné načíst; otevřel se bezpečný výchozí projekt.");
+      } finally {
+        setHydrated(true);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [initialMode]);
+
+  useEffect(() => {
+    if (!hydrated) return;
     const timer = setTimeout(
-      () => localStorage.setItem("panelforge-project", JSON.stringify(project)),
+      () => {
+        const raw = localStorage.getItem("panelforge-projects");
+        const projects = raw ? JSON.parse(raw) : {};
+        projects[project.projectType] = project;
+        localStorage.setItem("panelforge-projects", JSON.stringify(projects));
+        localStorage.setItem("panelforge-project", JSON.stringify(project));
+        setStatus((current) =>
+          current === "Projekt je připraven." || current === "Projekt byl automaticky uložen."
+            ? "Projekt byl automaticky uložen."
+            : current,
+        );
+      },
       500,
     );
     return () => clearTimeout(timer);
-  }, [project]);
+  }, [hydrated, project]);
 
   const addComponent = (definition: LibraryDefinition) => {
     const element: PanelElement = {
@@ -319,11 +373,13 @@ export function PanelForge() {
     addComponent(definition);
   };
 
-  const saveJson = () =>
+  const saveJson = () => {
     download(
       new Blob([JSON.stringify(project, null, 2)], { type: "application/json" }),
       `${slug(project.name)}.json`,
     );
+    setStatus("Projekt byl uložen do JSON.");
+  };
 
   const importJson = (source: File) => {
     const reader = new FileReader();
@@ -364,7 +420,9 @@ export function PanelForge() {
     return () => removeEventListener("keydown", key);
   });
 
-  const createMount = (type: ComponentMountType) => {
+  const createMount = (type: ComponentMountType) => setWizard(type);
+
+  const finishMount = (settings: MountWizardSettings) => {
     const selected = selectedIds.at(-1);
     const element = project.elements.find((item) => item.id === selected);
     if (!element) return;
@@ -377,24 +435,44 @@ export function PanelForge() {
         {
           id: crypto.randomUUID(),
           sourceElementId: element.id,
-          name: `${mountLabels[type]} · ${element.name}`,
-          type,
+          name: `${mountLabels[settings.type]} · ${element.name}`,
+          type: settings.type,
           x: element.x,
           y: element.y,
           z: 0,
           width,
           height,
-          mountHeight: 8,
+          mountHeight: settings.mountHeight,
           baseThickness: 2,
-          clearance: 0.3,
-          wallThickness: 2,
-          holeDiameter: 3.2,
-          integrated: type !== "retainingFrame",
-          insertionDirection: "top",
-          removalDirection: "top",
+          clearance: settings.clearance,
+          wallThickness: settings.wallThickness,
+          holeDiameter: settings.holeDiameter,
+          integrated: settings.type !== "retainingFrame",
+          insertionDirection: settings.insertionDirection,
+          removalDirection: settings.removalDirection,
+          ribCount: settings.ribCount,
+          cableOpening: settings.cableOpening,
         },
       ],
     }));
+    setWizard(null);
+    setStatus("Držák byl vytvořen a geometrie se aktualizovala.");
+  };
+
+  const replaceProject = (next: PanelProject) => {
+    setProject(next);
+    setSelectedIds([]);
+    setView("2d");
+    setStatus(`Načten ukázkový projekt: ${next.name}.`);
+  };
+
+  const switchMode = (mode: DesignerMode) => {
+    const raw = localStorage.getItem("panelforge-projects");
+    const projects = raw ? JSON.parse(raw) as Partial<Record<DesignerMode, PanelProject>> : {};
+    projects[project.projectType] = project;
+    localStorage.setItem("panelforge-projects", JSON.stringify(projects));
+    replaceProject(projects[mode] ? normalizeProject(projects[mode]!) : sampleProject(mode));
+    history.pushState({}, "", modePaths[mode]);
   };
 
   return (
@@ -410,17 +488,23 @@ export function PanelForge() {
         openCustomComponent={() => setCustomizing(true)}
         createMount={createMount}
         onNew={() => {
-          setProject(sampleProject());
+          setProject(sampleProject(project.projectType));
           setSelectedIds([]);
+          setStatus("Byl vytvořen nový projekt pro aktivní režim.");
         }}
         onOpen={() => file.current?.click()}
         onSave={saveJson}
-        onExportSvg={() => download(svgBlob(project), `${slug(project.name)}.svg`)}
+        onExportSvg={() => {
+          download(svgBlob(project), `${slug(project.name)}.svg`);
+          setStatus("Export SVG byl připraven.");
+        }}
         onExportJson={saveJson}
         onExportManufacturing={() => setExporting(true)}
         onDelete={remove}
-        onModeChange={(mode) => setProject((current) => ({ ...current, projectType: mode }))}
+        onModeChange={switchMode}
+        onReplaceProject={replaceProject}
       />
+      <div className="app-status" role="status">{status}</div>
       <input
         ref={file}
         hidden
@@ -428,8 +512,16 @@ export function PanelForge() {
         accept=".json"
         onChange={(event) => event.target.files?.[0] && importJson(event.target.files[0])}
       />
-      {exporting && <ExportModal project={project} close={() => setExporting(false)} />}
+      {exporting && <ExportModal project={project} close={() => setExporting(false)} onSuccess={setStatus} />}
       {customizing && <CustomComponentModal close={() => setCustomizing(false)} create={addCustom} />}
+      {wizard && selectedIds.at(-1) && project.elements.find((item) => item.id === selectedIds.at(-1)) && (
+        <MountWizard
+          source={project.elements.find((item) => item.id === selectedIds.at(-1))!}
+          initialType={wizard}
+          close={() => setWizard(null)}
+          confirmMount={finishMount}
+        />
+      )}
     </>
   );
 }

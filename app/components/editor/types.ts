@@ -28,4 +28,5 @@ export type EditorShellProps = {
   onExportManufacturing: () => void;
   onDelete: () => void;
   onModeChange: (mode: DesignerMode) => void;
+  onReplaceProject: (project: PanelProject) => void;
 };
