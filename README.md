@@ -1,76 +1,82 @@
 # PanelForge
 
-PanelForge je webová aplikace pro návrh a export technických panelů pro 3D tisk, CNC a laserové řezání. Projekt je zaměřen výhradně na panely; původní generátor prostorových obalů a všechny jeho datové modely, API, náhledy a testy byly odstraněny.
+PanelForge je parametrický webový CAD pro technické panely, montážní desky a držáky elektronických komponent. Výrobní solid vytváří backend pomocí CadQuery; servisní zóny a vizualizační obálky se do výrobních exportů nepřidávají.
 
-## Režimy návrhu
+## Pracovní režimy
 
-- **Čelní panel** – ovládací a přístrojové panely.
-- **Vnitřní panel** – montážní desky a nosné vložky.
-- **Rack & DIN** – panely pro rackové a DIN sestavy.
-- **Šablona** – opakovaně použitelné rozvržení.
+- **Čelní panel** – displeje, ovládací prvky, kontrolky, konektory a montážní otvory.
+- **Vnitřní panel** – PCB, napájecí moduly, senzory, DIN komponenty a kabelové prvky.
+- **Držáky** – výběr komponent a tvorba parametrického držáku.
+- **Rack & DIN** – rackové a rozvaděčové panely.
+- **Šablona** – vrtací a montážní přípravky.
 
-Všechny režimy používají společné přesné 2D plátno, knihovnu otvorů, živé kóty, přichycení k mřížce a osám a interaktivní 3D náhled.
+## Model projektu v6
+
+Projekt ukládá panel, výrobní parametry, komponenty, držáky, servisní zóny, konstrukční geometrii, parametrické vazby a uživatelskou knihovnu. Starší panelové JSON projekty jsou při načtení doplněny o nové kolekce.
+
+Knihovna je oddělená od React rozhraní v `app/lib/component-library.ts`. Obsahuje mikrokontroléry, displeje, ovládací prvky, konektory, průchodky, napájecí moduly, senzory, DIN prvky, baterie, ventilátory a normalizované montážní otvory. Každá položka nese stav ověření a seznam kompatibilních držáků.
+
+## Funkční držáky
+
+CadQuery backend vytváří:
+
+- čtyři PCB sloupky s průchozími otvory,
+- vystouplou montážní plochu spojenou čtyřmi podporami,
+- boční zacvakávací packy,
+- dvě zasouvací kolejničky se zadním dorazem,
+- zapuštěnou kapsu s kontrolou zbývající stěny,
+- integrovaný DIN klip,
+- samostatný přítlačný rámeček s montážními otvory.
+
+Integrované držáky se boolean sjednotí s hlavním panelem. Přítlačný rámeček je samostatný 3MF objekt a v balíčku STL samostatný soubor.
 
 ## Exporty
 
-- **STL** – binární, uzavřená triangulovaná geometrie v milimetrech.
-- **3MF** – jeden panelový objekt, jednotky a metadata projektu.
-- **SVG** – obrys panelu a oddělené skupiny `PANEL_OUTLINE`, `CUTOUTS`, `ENGRAVING` a `DIMENSIONS`.
-- **JSON** – editovatelný projekt PanelForge verze 5.
+- **STL** – hlavní integrovaný výrobní díl.
+- **ZIP STL** – endpoint `/api/generate/stl-package` pro všechny samostatné díly.
+- **3MF** – standardní balíček v milimetrech s pojmenovanými objekty.
+- **SVG** – vrstvy `PANEL_OUTLINE`, `CUTOUTS`, `POCKETS`, `ENGRAVING`, `TEXT`, `SYMBOLS`, `DIMENSIONS`, `CONSTRUCTION` a `DRILL_POINTS`.
+- **JSON** – editovatelný projekt v6.
+- **CSV/JSON kusovník** – komponenty a držáky seskupené podle typu.
 
-Tolerance otvorů se přidává podle výrobního nastavení. Skryté prvky nejsou zahrnuty do 3D výrobní geometrie.
+Projekty s orientačními komponentami vyžadují před výrobním exportem potvrzení.
 
 ## Spuštění
 
 ```bash
 npm install
-npm run dev
+docker compose up --build
 ```
 
-Aplikace bude dostupná na lokální adrese vypsané vývojovým serverem.
-
-Volitelný CadQuery backend:
+Samostatně:
 
 ```bash
+npm run dev
 cd backend
 python -m pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-Backend poskytuje:
+Přesné STL/3MF držáků vyžadují běžící backend na `http://localhost:8000`. Jinou adresu lze nastavit přes `NEXT_PUBLIC_PANELFORGE_API`.
 
-- `GET /api/health`
-- `POST /api/generate/stl`
-- `POST /api/generate/3mf`
-
-## Ověření
+## Kontroly
 
 ```bash
 npm run lint
 npm run test
+npm run test:exports
 npm run build
 cd backend
 pytest
 ruff check .
+mypy app
 ```
 
-Frontendové testy kontrolují watertight mesh, binární STL, strukturu 3MF, vrstvy SVG a panelový JSON. Backendové testy ověřují jediný platný CadQuery solid s průchozím otvorem a oba 3D exporty.
+Backendové testy kontrolují platný panelový solid, průchozí otvory, základní montážní prvky, šest typů integrovaných držáků, samostatný rámeček, počet 3MF objektů a prostorové kolize.
 
-## Struktura
+## Aktuální omezení
 
-- `app/components/PanelForge.tsx` – rozhraní editoru a čtyři pracovní režimy.
-- `app/lib/model.ts` – panelový datový model a knihovna komponent.
-- `app/lib/geometry.ts` – panelový mesh a exporty STL, 3MF a SVG.
-- `backend/app/main.py` – validace, CadQuery geometrie a exportní API.
-- `tests/exports.test.ts` – testy exportů v prohlížeči.
-- `backend/tests/test_panel.py` – testy přesné backendové geometrie.
-
-## Souřadnice a komponenty
-
-Editor používá počátek v levém horním rohu panelu. `x` roste doprava a `y` dolů, rozměry jsou v milimetrech. Nový typ otvoru se přidává do pole `definitions` v `app/lib/model.ts`; každý záznam definuje název, kategorii, tvar a výchozí rozměry.
-
-## Známá omezení
-
-- Čtyři režimy zatím sdílejí stejný panelový editor; specializované rackové rozteče, DIN průvodci a správa knihovny šablon nejsou samostatné generátory.
-- Prohlížečový mesh aproximuje kruhy 32 segmenty a zaoblené obdélníkové otvory exportuje jako obdélníky. Přesnější výrobní solid vytváří volitelný CadQuery backend.
-- Operace `pocketFront` je přesně vyhodnocena v backendu; lokální prohlížečový STL/3MF export je určen především pro průchozí otvory.
+- Vlastní komponenta zatím pokrývá základní rozměry PCB a servisní obálku; detailní průvodce konektory a montážními otvory bude další iterace.
+- Přesný prohlížečový náhled držáků používá zjednodušené obálky. Výrobní geometrie a export vznikají v CadQuery backendu.
+- Specializované varianty žeber, maticových kapes, závitových vložek, vícebarevných textů, QR kódů, automatického odlehčení a dělení velkého panelu nejsou v této verzi hotové.
+- Online Sites nasazení neobsahuje Python/CadQuery proces; přesný export držáků je dostupný při lokálním nebo vlastním Docker nasazení backendu.

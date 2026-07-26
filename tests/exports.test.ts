@@ -1,7 +1,8 @@
 import { describe,expect,it } from "vitest";
 import { unzipSync,strFromU8 } from "fflate";
-import { createMesh,stlBlob,svgBlob,threeMfBlob,validateMesh } from "../app/lib/geometry";
+import { bomRows,createMesh,stlBlob,svgBlob,threeMfBlob,validateMesh } from "../app/lib/geometry";
 import { sampleProject } from "../app/lib/model";
+import { componentLibrary } from "../app/lib/component-library";
 
 describe("výrobní exporty panelu",()=>{
   it("vytvoří uzavřenou triangulovanou geometrii",()=>{
@@ -31,7 +32,10 @@ describe("výrobní exporty panelu",()=>{
     const svg=await svgBlob(sampleProject()).text();
     expect(svg).toContain('id="PANEL_OUTLINE"');
     expect(svg).toContain('id="CUTOUTS"');
+    expect(svg).toContain('id="POCKETS"');
     expect(svg).toContain('id="ENGRAVING"');
+    expect(svg).toContain('id="TEXT"');
+    expect(svg).toContain('id="SYMBOLS"');
     expect(svg).toContain('id="DIMENSIONS"');
     expect(svg).toContain('id="CONSTRUCTION"');
     expect(svg).toContain('id="DRILL_POINTS"');
@@ -39,7 +43,37 @@ describe("výrobní exporty panelu",()=>{
 
   it("ukládá projekt ve verzi čistého panelového schématu",()=>{
     const project=sampleProject();
-    expect(Object.keys(project).sort()).toEqual(["createdAt","editor","elements","id","manufacturing","name","panel","projectType","updatedAt","version"].sort());
-    expect(sampleProject().version).toBe(5);
+    expect(project.mounts).toEqual([]);
+    expect(project.serviceZones).toEqual([]);
+    expect(project.customComponents).toEqual([]);
+    expect(sampleProject().version).toBe(6);
+  });
+
+  it("má datově řízenou knihovnu s unikátními ID a platnými rozměry",()=>{
+    expect(componentLibrary.length).toBeGreaterThanOrEqual(60);
+    expect(new Set(componentLibrary.map(item=>item.id)).size).toBe(componentLibrary.length);
+    for(const item of componentLibrary){
+      expect(item.compatibleMountTypes.length).toBeGreaterThan(0);
+      if(item.cutout){
+        expect(item.cutout.defaultClearance).toBeGreaterThanOrEqual(0);
+        expect(item.cutout.diameter??item.cutout.width).toBeGreaterThan(0);
+      }
+      if(item.pcb){
+        expect(item.pcb.width).toBeGreaterThan(0);
+        expect(item.pcb.height).toBeGreaterThan(0);
+        for(const hole of item.mountingHoles??[]){
+          expect(hole.x).toBeGreaterThanOrEqual(0);
+          expect(hole.y).toBeGreaterThanOrEqual(0);
+          expect(hole.x).toBeLessThanOrEqual(item.pcb.width);
+          expect(hole.y).toBeLessThanOrEqual(item.pcb.height);
+        }
+      }
+    }
+  });
+
+  it("vytvoří seskupený kusovník komponent",()=>{
+    const rows=bomRows(sampleProject());
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.reduce((sum,row)=>sum+row.quantity,0)).toBe(sampleProject().elements.length);
   });
 });

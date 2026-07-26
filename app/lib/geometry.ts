@@ -50,8 +50,21 @@ export function threeMfBlob(p:PanelProject){
 }
 const escapeXml=(s:string)=>s.replace(/[<>&'"]/g,c=>({"<":"&lt;",">":"&gt;","&":"&amp;","'":"&apos;",'"':"&quot;"}[c]!));
 export function svgBlob(p:PanelProject){
-  const cuts=p.elements.filter(e=>!e.hidden&&e.operation!=="additive").map(e=>e.shape==="circle"?`<circle cx="${e.x}" cy="${e.y}" r="${(e.diameter??10)/2}" />`:`<rect x="${e.x-(e.width??10)/2}" y="${e.y-(e.height??10)/2}" width="${e.width??10}" height="${e.height??10}" rx="${e.shape==="roundedRectangle"?2:0}" />`).join("");
+  const shape=(e:PanelElement)=>e.shape==="circle"?`<circle cx="${e.x}" cy="${e.y}" r="${(e.diameter??10)/2}" />`:`<rect x="${e.x-(e.width??10)/2}" y="${e.y-(e.height??10)/2}" width="${e.width??10}" height="${e.height??10}" rx="${e.shape==="roundedRectangle"?2:0}" />`;
+  const cuts=p.elements.filter(e=>!e.hidden&&e.operation==="cutThrough").map(shape).join(""),pockets=p.elements.filter(e=>!e.hidden&&e.operation==="pocketFront").map(shape).join("");
   const drills=p.elements.filter(e=>!e.hidden&&e.holeDiameter).map(e=>`<circle cx="${e.x}" cy="${e.y}" r="${e.holeDiameter!/2}"/>`).join("");
-  return new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${p.panel.width}mm" height="${p.panel.height}mm" viewBox="0 0 ${p.panel.width} ${p.panel.height}"><g id="PANEL_OUTLINE" fill="none" stroke="#000" stroke-width=".2"><rect x=".1" y=".1" width="${p.panel.width-.2}" height="${p.panel.height-.2}" rx="${p.panel.cornerRadius}"/></g><g id="CUTOUTS" fill="none" stroke="#f00" stroke-width=".2">${cuts}</g><g id="ENGRAVING"/><g id="DIMENSIONS"/><g id="CONSTRUCTION"/><g id="DRILL_POINTS" fill="none" stroke="#00f" stroke-width=".15">${drills}</g></svg>`],{type:"image/svg+xml"});
+  return new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${p.panel.width}mm" height="${p.panel.height}mm" viewBox="0 0 ${p.panel.width} ${p.panel.height}"><g id="PANEL_OUTLINE" fill="none" stroke="#000" stroke-width=".2"><rect x=".1" y=".1" width="${p.panel.width-.2}" height="${p.panel.height-.2}" rx="${p.panel.cornerRadius}"/></g><g id="CUTOUTS" fill="none" stroke="#f00" stroke-width=".2">${cuts}</g><g id="POCKETS" fill="none" stroke="#f90" stroke-width=".2">${pockets}</g><g id="ENGRAVING"/><g id="TEXT"/><g id="SYMBOLS"/><g id="DIMENSIONS"/><g id="CONSTRUCTION"/><g id="DRILL_POINTS" fill="none" stroke="#00f" stroke-width=".15">${drills}</g></svg>`],{type:"image/svg+xml"});
+}
+export function bomRows(p:PanelProject){
+  const rows=new Map<string,{name:string;category:string;quantity:number;kind:string}>();
+  for(const element of p.elements){const key=`component:${element.componentDefinitionId??element.name}`,current=rows.get(key);if(current)current.quantity++;else rows.set(key,{name:element.name,category:element.category,quantity:1,kind:"komponenta"})}
+  for(const mount of p.mounts){const key=`mount:${mount.type}`,current=rows.get(key);if(current)current.quantity++;else rows.set(key,{name:mount.name.split(" · ")[0],category:"Držáky",quantity:1,kind:mount.integrated?"integrovaný držák":"samostatný díl"})}
+  return [...rows.values()];
+}
+export function bomJsonBlob(p:PanelProject){return new Blob([JSON.stringify({project:p.name,generatedAt:new Date().toISOString(),items:bomRows(p)},null,2)],{type:"application/json"})}
+export function bomCsvBlob(p:PanelProject){
+  const rows=bomRows(p),quote=(value:string|number)=>`"${String(value).replaceAll('"','""')}"`;
+  const csv=[["Název","Kategorie","Počet","Typ"].map(quote).join(","),...rows.map(row=>[row.name,row.category,row.quantity,row.kind].map(quote).join(","))].join("\r\n");
+  return new Blob([csv],{type:"text/csv;charset=utf-8"});
 }
 export const download=(blob:Blob,name:string)=>{const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
