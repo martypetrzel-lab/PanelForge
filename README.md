@@ -64,16 +64,23 @@ Polohy jsou odvozené od středu prvku. Vzdálenost od levé hrany je `x − pol
 
 ## Krabička a kolize
 
-Korpus vzniká jako jediná uzavřená triangulovaná skořepina. Vnější a vnitřní zaoblený obvod sdílejí souvislé horní mezikruží; vnější stěna sahá od dna po horní hranu, vnitřní stěna od horní plochy dna po horní hranu a uzavírá ji vnitřní podlaha. Nevznikají tedy samostatné překrývající se desky. Validátor před testy svaří shodné souřadnice hran a ověřuje, že každou geometrickou hranu sdílejí právě dva trojúhelníky.
+Přesnou geometrii krabičky vytváří výhradně CadQuery backend. Vstupní parametry jsou vnitřní šířka X, vnitřní hloubka Y a vnitřní výška Z. Backend vypočítá vnější rozměry, vytvoří zaoblený vnější solid, odečte přesahující vnitřní solid otevřený směrem nahoru, sjednotí čtyři rohové sloupky a odečte jejich otvory. Výsledek musí být právě jeden platný solid s kladným objemem.
 
-Víko je samostatný výrobní objekt. Obsahuje hlavní desku a spodní obvodové vodicí osazení zmenšené o nastavenou boční vůli. V běžném náhledu je v montážní poloze; lze ho zobrazit otevřené, vedle korpusu nebo v tiskové orientaci.
+Víko je druhý samostatný CadQuery solid. Obsahuje zaoblenou desku, boolean sjednocené spodní vodicí osazení a čtyři otvory ve shodných XY souřadnicích se sloupky. Přesný STL náhled je generován ze stejných solidů jako STL a 3MF export.
 
-Osy krabičky jsou X = šířka, Y = hloubka a Z = výška. Lokální model má počátek v levém zadním rohu dna. Náhled pouze transformuje celý hotový mesh, jednotlivé stěny už nemají vlastní transformace.
+Montážní a tisková orientace jsou oddělené transformace scény. Základní BufferGeometry se nikdy neotáčí ani nemění kvůli pohledu. Korpus a víko mají oddělené geometrie; po načtení se počítají normály, bounding box a bounding sphere. Neplatné, nekonečné nebo extrémní souřadnice se nezobrazí.
 
-Aktuální geometrická validace kontroluje existenci dutiny, kladný objem, bounding box, výšku, kladnou vůli víka a uzavřenost korpusu. Automatické testy spustíte pomocí `npm run test:exports`.
+Když backend není dostupný, editor zobrazuje výslovně označený pracovní náhled. Výrobní export krabičky se v takovém případě zastaví; klientský přibližný mesh se za výrobní soubor nevydává.
+
+Testy klientské kompatibility spustíte pomocí `npm run test:exports`. Autoritativní CadQuery testy:
+
+```bash
+cd backend
+pytest -q
+```
 
 ## Známá omezení
 
-Plně funkční je šroubovací základní korpus, zaoblená dutina, parametrické stěny a dno, samostatné víko s vodicím osazením, čtyři polohy náhledu a STL/3MF export. Zacvakávací a těsněná varianta jsou v nabídce výslovně označené jako připravované a nemají falešný výrobní export.
+Stabilizovaná verze podporuje pouze šroubovací korpus, čtyři sloupky, víko s vodicím osazením, samostatné STL a společný dvouobjektový 3MF. Pokročilé typy víka byly z rozhraní odstraněny.
 
-Montážní sloupky, šroubové otvory, těsnicí drážka, otvory v jednotlivých stěnách, pant, DIN lišta, PCB sloupky a montážní příruby zatím nejsou implementované. Víko je složené z desky a osazení ve stejném exportním objektu; další iterace má provést přesný boolean union i na serverovém CadQuery B-Repu a doplnit kontrolu jednoho solidu také pro víko. Panelový klientský export zaoblené obdélníky stále tesselluje jako obdélníky.
+Otvory v jednotlivých stěnách a jejich lokální 2D editory zatím nejsou zapojené do nové CadQuery pipeline. Chybí také ZIP všech STL a vizuální screenshotový regresní test. Online statické nasazení nemá Python proces, proto poskytuje pracovní náhled; plně autoritativní náhled a export fungují při lokálním spuštění přes Docker Compose nebo se samostatným backendem. Panelový klientský export zaoblené obdélníky stále tesselluje jako obdélníky.

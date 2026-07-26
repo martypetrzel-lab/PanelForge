@@ -12,6 +12,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, model_validator
+from app.geometry.enclosure import EnclosureParameters, build_body, build_lid
 
 
 class PanelSettings(BaseModel):
@@ -46,11 +47,44 @@ class Element(BaseModel):
     hidden: bool = False
 
 
+class EnclosureSettings(BaseModel):
+    width: float = Field(gt=10, le=1000)
+    height: float = Field(gt=10, le=1000)
+    depth: float = Field(gt=5, le=1000)
+    dimensionMode: Literal["outer", "inner"] = "inner"
+    wallThickness: float = Field(default=2.4, ge=1, le=20)
+    bottomThickness: float = Field(default=2.8, ge=1, le=20)
+    cornerRadius: float = Field(default=5, ge=0, le=100)
+    lidThickness: float = Field(default=3, ge=1, le=20)
+    lidClearance: float = Field(default=.25, ge=.05, le=2)
+    lidLipHeight: float = Field(default=3, ge=.5, le=15)
+    bossDiameter: float = Field(default=8, ge=4, le=30)
+    bossHoleDiameter: float = Field(default=3.2, ge=1, le=15)
+    enabled: bool = True
+
+    def parameters(self) -> EnclosureParameters:
+        if self.dimensionMode == "inner":
+            iw, idepth, ih = self.width, self.height, self.depth
+        else:
+            iw = self.width - 2 * self.wallThickness
+            idepth = self.height - 2 * self.wallThickness
+            ih = self.depth - self.bottomThickness
+        return EnclosureParameters(
+            inner_width=iw, inner_depth=idepth, inner_height=ih,
+            wall=self.wallThickness, bottom=self.bottomThickness,
+            lid_thickness=self.lidThickness, radius=self.cornerRadius,
+            lid_clearance=self.lidClearance, guide_height=self.lidLipHeight,
+            guide_wall=1.5, boss_diameter=self.bossDiameter,
+            boss_hole=self.bossHoleDiameter,
+        )
+
+
 class Project(BaseModel):
     version: int = 1
     id: str
     name: str = Field(min_length=1, max_length=120)
     panel: PanelSettings
+    enclosure: EnclosureSettings | None = None
     manufacturing: Manufacturing
     elements: list[Element] = Field(max_length=500)
 
@@ -82,7 +116,8 @@ def build_panel(p: Project) -> cq.Workplane:
     for e in p.elements:
         if e.hidden:
             continue
-        x=e.x-p.panel.width/2; y=p.panel.height/2-e.y
+        x = e.x - p.panel.width / 2
+        y = p.panel.height / 2 - e.y
         depth=p.panel.thickness+2 if e.operation=="cutThrough" else (e.depth or 1)
         wp=cq.Workplane("XY").center(x,y).workplane(offset=-1 if e.operation=="cutThrough" else p.panel.thickness-depth)
         if e.shape=="circle":
@@ -100,6 +135,25 @@ def stl_bytes(project: Project) -> bytes:
         path=Path(directory)/"panel.stl"
         exporters.export(build_panel(project), str(path), tolerance=.03, angularTolerance=.1)
         return path.read_bytes()
+
+
+def shape_stl_bytes(shape: cq.Workplane) -> bytes:
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "part.stl"
+        exporters.export(shape, str(path), tolerance=.03, angularTolerance=.1)
+        return path.read_bytes()
+
+
+def add_3mf_object(resources: ET.Element, object_id: int, name: str, shape: cq.Workplane) -> None:
+    vertices, triangles = shape.val().tessellate(.05)
+    obj = ET.SubElement(resources, "object", {"id": str(object_id), "name": name, "type": "model"})
+    mesh = ET.SubElement(obj, "mesh")
+    vs = ET.SubElement(mesh, "vertices")
+    for v in vertices:
+        ET.SubElement(vs, "vertex", {"x": str(v.x), "y": str(v.y), "z": str(v.z)})
+    ts = ET.SubElement(mesh, "triangles")
+    for t in triangles:
+        ET.SubElement(ts, "triangle", {"v1": str(t[0]), "v2": str(t[1]), "v3": str(t[2])})
 
 
 app=FastAPI(title="PanelForge API",version="1.0.0")
@@ -127,11 +181,15 @@ def generate_3mf(request: ExportRequest) -> Response:
     shape=build_panel(request.project).val()
     vertices,triangles=shape.tessellate(.05)
     root=ET.Element("model",{"unit":"millimeter","xmlns":"http://schemas.microsoft.com/3dmanufacturing/core/2015/02"})
-    resources=ET.SubElement(root,"resources"); obj=ET.SubElement(resources,"object",{"id":"1","name":"Přední panel","type":"model"})
-    mesh=ET.SubElement(obj,"mesh"); vs=ET.SubElement(mesh,"vertices")
-    for v in vertices: ET.SubElement(vs,"vertex",{"x":str(v.x),"y":str(v.y),"z":str(v.z)})
+    resources=ET.SubElement(root,"resources")
+    obj=ET.SubElement(resources,"object",{"id":"1","name":"Přední panel","type":"model"})
+    mesh=ET.SubElement(obj,"mesh")
+    vs=ET.SubElement(mesh,"vertices")
+    for v in vertices:
+        ET.SubElement(vs,"vertex",{"x":str(v.x),"y":str(v.y),"z":str(v.z)})
     ts=ET.SubElement(mesh,"triangles")
-    for t in triangles: ET.SubElement(ts,"triangle",{"v1":str(t[0]),"v2":str(t[1]),"v3":str(t[2])})
+    for t in triangles:
+        ET.SubElement(ts,"triangle",{"v1":str(t[0]),"v2":str(t[1]),"v3":str(t[2])})
     ET.SubElement(ET.SubElement(root,"build"),"item",{"objectid":"1"})
     out=BytesIO()
     with ZipFile(out,"w",ZIP_DEFLATED) as z:
@@ -139,3 +197,43 @@ def generate_3mf(request: ExportRequest) -> Response:
         z.writestr("_rels/.rels",'<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
         z.writestr("3D/3dmodel.model",ET.tostring(root,encoding="utf-8",xml_declaration=True))
     return Response(out.getvalue(),media_type="model/3mf",headers={"Content-Disposition":f'attachment; filename="{request.project.name}.3mf"'})
+
+
+@app.post("/api/generate/enclosure/preview")
+def enclosure_preview(request: ExportRequest, part: Literal["body", "lid"] = "body") -> Response:
+    if request.project.enclosure is None:
+        raise HTTPException(422, detail="Projekt neobsahuje parametry krabičky.")
+    params = request.project.enclosure.parameters()
+    shape = build_body(params) if part == "body" else build_lid(params)
+    return Response(shape_stl_bytes(shape), media_type="model/stl")
+
+
+@app.post("/api/generate/enclosure/stl")
+def enclosure_stl(request: ExportRequest, part: Literal["body", "lid"] = "body") -> Response:
+    if request.project.enclosure is None:
+        raise HTTPException(422, detail="Projekt neobsahuje parametry krabičky.")
+    params = request.project.enclosure.parameters()
+    shape = build_body(params) if part == "body" else build_lid(params)
+    filename = "korpus.stl" if part == "body" else "viko.stl"
+    return Response(shape_stl_bytes(shape), media_type="model/stl", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@app.post("/api/generate/enclosure/3mf")
+def enclosure_3mf(request: ExportRequest) -> Response:
+    if request.project.enclosure is None:
+        raise HTTPException(422, detail="Projekt neobsahuje parametry krabičky.")
+    params = request.project.enclosure.parameters()
+    body, lid = build_body(params), build_lid(params)
+    root = ET.Element("model", {"unit": "millimeter", "xmlns": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"})
+    resources = ET.SubElement(root, "resources")
+    add_3mf_object(resources, 1, "Korpus", body)
+    add_3mf_object(resources, 2, "Víko", lid)
+    build = ET.SubElement(root, "build")
+    ET.SubElement(build, "item", {"objectid": "1"})
+    ET.SubElement(build, "item", {"objectid": "2"})
+    out = BytesIO()
+    with ZipFile(out, "w", ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>')
+        z.writestr("_rels/.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
+        z.writestr("3D/3dmodel.model", ET.tostring(root, encoding="utf-8", xml_declaration=True))
+    return Response(out.getvalue(), media_type="model/3mf", headers={"Content-Disposition": 'attachment; filename="projekt.3mf"'})

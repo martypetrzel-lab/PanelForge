@@ -49,13 +49,13 @@ export function createMesh(p:PanelProject):Mesh{
   return {vertices,triangles};
 }
 export function createEnclosureMesh(p:PanelProject):Mesh{
-  const e=p.enclosure,w=e.width,h=e.height,z=e.depth,t=e.wallThickness,b=e.bottomThickness,r=Math.min(e.cornerRadius,w/2,h/2);
+  const e=p.enclosure,t=e.wallThickness,b=e.bottomThickness,w=e.dimensionMode==="inner"?e.width+2*t:e.width,h=e.dimensionMode==="inner"?e.height+2*t:e.height,z=e.dimensionMode==="inner"?e.depth+b:e.depth,r=Math.min(e.cornerRadius,w/2,h/2);
   if(w<=2*t||h<=2*t||z<=b)throw new Error("Vnitřní dutina krabičky by zanikla.");
   const outer=roundedRing(w,h,r,w/2,-h/2),inner=roundedRing(w-2*t,h-2*t,Math.max(0,r-t),w/2,-h/2);
   return merge([cap(outer,[],0,false),side(outer,0,z,false),cap(outer,[inner],z,true),side(inner,b,z,true),cap(inner,[],b,true)]);
 }
 export function createLidMesh(p:PanelProject):Mesh{
-  const e=p.enclosure,c=e.lidClearance,t=e.lidThickness,r=e.cornerRadius,w=e.width,h=e.height,lipH=Math.min(3,Math.max(1,t));
+  const e=p.enclosure,c=e.lidClearance,t=e.lidThickness,r=e.cornerRadius,w=e.dimensionMode==="inner"?e.width+2*e.wallThickness:e.width,h=e.dimensionMode==="inner"?e.height+2*e.wallThickness:e.height,lipH=e.lidLipHeight;
   const plateOuter=roundedRing(w,h,r,w/2,-h/2),lipOuter=roundedRing(w-2*e.wallThickness-2*c,h-2*e.wallThickness-2*c,Math.max(0,r-e.wallThickness-c),w/2,-h/2);
   const lipInner=roundedRing(w-2*e.wallThickness-2*c-1.6,h-2*e.wallThickness-2*c-1.6,Math.max(0,r-e.wallThickness-c-.8),w/2,-h/2);
   const plate=merge([cap(plateOuter,[],0,false),side(plateOuter,0,t,false),cap(plateOuter,[],t,true)]);
