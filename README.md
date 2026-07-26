@@ -1,86 +1,76 @@
 # PanelForge
 
-PanelForge je český parametrický editor ovládacích panelů pro 3D tisk a laserové řezání. Editor pracuje v milimetrech, automaticky ukládá rozpracovaný projekt a vytváří skutečné binární STL, standardní 3MF, SVG a verzovaný JSON.
+PanelForge je webová aplikace pro návrh a export technických panelů pro 3D tisk, CNC a laserové řezání. Projekt je zaměřen výhradně na panely; původní generátor prostorových obalů a všechny jeho datové modely, API, náhledy a testy byly odstraněny.
 
-Aktuální MVP obsahuje tři režimy: Panel, Krabička a Sestava. Panelový editor při přesouvání zobrazuje živé kóty od všech hran, souřadnice středu a pomocné osy. Přichytává k mřížce, středu panelu a osám ostatních prvků; Alt přichycení dočasně vypne. Hodnoty X a Y lze přepsat přímo v plovoucím panelu přesného umístění.
+## Režimy návrhu
+
+- **Čelní panel** – ovládací a přístrojové panely.
+- **Vnitřní panel** – montážní desky a nosné vložky.
+- **Rack & DIN** – panely pro rackové a DIN sestavy.
+- **Šablona** – opakovaně použitelné rozvržení.
+
+Všechny režimy používají společné přesné 2D plátno, knihovnu otvorů, živé kóty, přichycení k mřížce a osám a interaktivní 3D náhled.
+
+## Exporty
+
+- **STL** – binární, uzavřená triangulovaná geometrie v milimetrech.
+- **3MF** – jeden panelový objekt, jednotky a metadata projektu.
+- **SVG** – obrys panelu a oddělené skupiny `PANEL_OUTLINE`, `CUTOUTS`, `ENGRAVING` a `DIMENSIONS`.
+- **JSON** – editovatelný projekt PanelForge verze 5.
+
+Tolerance otvorů se přidává podle výrobního nastavení. Skryté prvky nejsou zahrnuty do 3D výrobní geometrie.
 
 ## Spuštění
-
-Požadavky: Node.js 22+, Python 3.12 a pro výrobní API knihovna CadQuery.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Web poběží na adrese vypsané v terminálu. Lokální výrobní API:
+Aplikace bude dostupná na lokální adrese vypsané vývojovým serverem.
+
+Volitelný CadQuery backend:
 
 ```bash
 cd backend
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-API dokumentace je na `http://localhost:8000/docs`, health endpoint na `/api/health`, exporty na `POST /api/generate/stl` a `POST /api/generate/3mf`.
+Backend poskytuje:
 
-Celou sestavu lze spustit příkazem `docker compose up --build`.
+- `GET /api/health`
+- `POST /api/generate/stl`
+- `POST /api/generate/3mf`
 
-## Ovládání a export
-
-Komponentu přidáte kliknutím v levé knihovně. Přetažením ji umístíte, přesné rozměry upravíte vpravo. Přepínač 2D/3D otevře prostorový náhled. V režimu Krabička lze nastavit vnější rozměry, hloubku, tloušťku stěn a dna, víko a jeho vůli. Sestava zobrazuje panel, dutou krabičku a víko společně. Tlačítko Exportovat vytvoří 3MF se třemi pojmenovanými objekty nebo binární STL zvoleného dílu; JSON a SVG mají vlastní tlačítka. Delete odstraní vybraný prvek, Escape zruší výběr a Ctrl+S uloží JSON.
-
-Frontendový export je dostupný i bez backendu. Používá triangulaci 2D obrysu s vnitřními prstenci a extruzi do uzavřeného meshe. Backend je přesnější referenční generátor: CadQuery provádí skutečné boolean operace na B-Rep solidu, ověřuje platnost i kladný objem a teprve poté tesselluje model.
-
-## Souřadnice a datový model
-
-Editor používá počátek vlevo nahoře, X doprava, Y dolů. Backend převádí souřadnice do středu panelu a obrací Y. Z je tloušťka od zadní k přední straně. Projekt je verzovaný (`version: 1`) a obsahuje panel, výrobní nastavení, prvky a nastavení editoru.
-
-## Testy a kontrola
+## Ověření
 
 ```bash
 npm run lint
 npm run test
-npm run test:exports
 npm run build
 cd backend
 pytest
 ruff check .
-mypy app
 ```
+
+Frontendové testy kontrolují watertight mesh, binární STL, strukturu 3MF, vrstvy SVG a panelový JSON. Backendové testy ověřují jediný platný CadQuery solid s průchozím otvorem a oba 3D exporty.
 
 ## Struktura
 
-- `app/components` – editor, knihovna, vlastnosti, 3D náhled a exportní dialog
-- `app/lib/model.ts` – datový model, předvolby a ukázkový projekt
-- `app/lib/geometry.ts` – triangulace a export STL/3MF/SVG
-- `backend/app/main.py` – validace, CadQuery solid a výrobní API
-- `tests` – kontrola obsahu exportů
+- `app/components/PanelForge.tsx` – rozhraní editoru a čtyři pracovní režimy.
+- `app/lib/model.ts` – panelový datový model a knihovna komponent.
+- `app/lib/geometry.ts` – panelový mesh a exporty STL, 3MF a SVG.
+- `backend/app/main.py` – validace, CadQuery geometrie a exportní API.
+- `tests/exports.test.ts` – testy exportů v prohlížeči.
+- `backend/tests/test_panel.py` – testy přesné backendové geometrie.
 
-## Živé kóty, snapping a vazby
+## Souřadnice a komponenty
 
-Polohy jsou odvozené od středu prvku. Vzdálenost od levé hrany je `x − polovina šířky`, od pravé `šířka panelu − x − polovina šířky`; stejně funguje svislá osa. Při tahu se pozice nejprve zaokrouhlí na mřížku, potom se v toleranci přichytí na střed panelu nebo osu jiného prvku. Přepis X/Y funguje jako jednoduchá parametrická vazba k absolutní souřadnici. Obecný solver trvalých vazeb je připraven jako navazující práce.
-
-## Krabička a kolize
-
-Přesnou geometrii krabičky vytváří výhradně CadQuery backend. Vstupní parametry jsou vnitřní šířka X, vnitřní hloubka Y a vnitřní výška Z. Backend vypočítá vnější rozměry, vytvoří zaoblený vnější solid, odečte přesahující vnitřní solid otevřený směrem nahoru, sjednotí čtyři rohové sloupky a odečte jejich otvory. Výsledek musí být právě jeden platný solid s kladným objemem.
-
-Víko je druhý samostatný CadQuery solid. Obsahuje zaoblenou desku, boolean sjednocené spodní vodicí osazení a čtyři otvory ve shodných XY souřadnicích se sloupky. Přesný STL náhled je generován ze stejných solidů jako STL a 3MF export.
-
-Montážní a tisková orientace jsou oddělené transformace scény. Základní BufferGeometry se nikdy neotáčí ani nemění kvůli pohledu. Korpus a víko mají oddělené geometrie; po načtení se počítají normály, bounding box a bounding sphere. Neplatné, nekonečné nebo extrémní souřadnice se nezobrazí.
-
-Když backend není dostupný, editor zobrazuje výslovně označený pracovní náhled. Výrobní export krabičky se v takovém případě zastaví; klientský přibližný mesh se za výrobní soubor nevydává.
-
-Testy klientské kompatibility spustíte pomocí `npm run test:exports`. Autoritativní CadQuery testy:
-
-```bash
-cd backend
-pytest -q
-```
+Editor používá počátek v levém horním rohu panelu. `x` roste doprava a `y` dolů, rozměry jsou v milimetrech. Nový typ otvoru se přidává do pole `definitions` v `app/lib/model.ts`; každý záznam definuje název, kategorii, tvar a výchozí rozměry.
 
 ## Známá omezení
 
-Stabilizovaná verze podporuje pouze šroubovací korpus, čtyři sloupky, víko s vodicím osazením, samostatné STL a společný dvouobjektový 3MF. Pokročilé typy víka byly z rozhraní odstraněny.
-
-Otvory v jednotlivých stěnách a jejich lokální 2D editory zatím nejsou zapojené do nové CadQuery pipeline. Chybí také ZIP všech STL a vizuální screenshotový regresní test. Online statické nasazení nemá Python proces, proto poskytuje pracovní náhled; plně autoritativní náhled a export fungují při lokálním spuštění přes Docker Compose nebo se samostatným backendem. Panelový klientský export zaoblené obdélníky stále tesselluje jako obdélníky.
+- Čtyři režimy zatím sdílejí stejný panelový editor; specializované rackové rozteče, DIN průvodci a správa knihovny šablon nejsou samostatné generátory.
+- Prohlížečový mesh aproximuje kruhy 32 segmenty a zaoblené obdélníkové otvory exportuje jako obdélníky. Přesnější výrobní solid vytváří volitelný CadQuery backend.
+- Operace `pocketFront` je přesně vyhodnocena v backendu; lokální prohlížečový STL/3MF export je určen především pro průchozí otvory.

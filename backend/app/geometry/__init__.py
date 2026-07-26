@@ -1,1 +1,0 @@
-"""Parametrická výrobní geometrie PanelForge."""
