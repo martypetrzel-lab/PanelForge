@@ -2,14 +2,15 @@ export type Shape = "circle" | "rectangle" | "roundedRectangle";
 export type Operation = "cutThrough" | "pocketFront";
 export type PanelElement = { id:string; name:string; category:string; shape:Shape; operation:Operation; x:number; y:number; width?:number; height?:number; diameter?:number; rotation:number; depth?:number; locked:boolean; hidden:boolean };
 export type PanelProject = {
-  version:number; id:string; name:string; createdAt:string; updatedAt:string;
+  version:number; id:string; name:string; projectType:"panel"|"enclosure"|"panelWithEnclosure"|"assembly"; createdAt:string; updatedAt:string;
   panel:{width:number;height:number;thickness:number;cornerRadius:number};
+  enclosure:{width:number;height:number;depth:number;wallThickness:number;bottomThickness:number;cornerRadius:number;lidThickness:number;lidClearance:number;enabled:boolean};
   manufacturing:{globalClearance:number;applyClearanceToCutouts:boolean;minimumWallThickness:number;minimumFeatureSize:number;meshQuality:"draft"|"standard"|"high"};
   elements:PanelElement[];
   editor:{gridSize:number;snap:boolean;safeMargin:number};
 };
 const id=()=>crypto.randomUUID();
-export const sampleProject=():PanelProject=>({version:1,id:id(),name:"Hlavní panel",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),panel:{width:220,height:120,thickness:3,cornerRadius:5},manufacturing:{globalClearance:.2,applyClearanceToCutouts:true,minimumWallThickness:1.2,minimumFeatureSize:.5,meshQuality:"standard"},editor:{gridSize:2,snap:true,safeMargin:5},elements:[
+export const sampleProject=():PanelProject=>({version:2,id:id(),name:"Hlavní panel",projectType:"panelWithEnclosure",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),panel:{width:220,height:120,thickness:3,cornerRadius:5},enclosure:{width:220,height:120,depth:45,wallThickness:2.4,bottomThickness:2.4,cornerRadius:5,lidThickness:2.4,lidClearance:.3,enabled:true},manufacturing:{globalClearance:.2,applyClearanceToCutouts:true,minimumWallThickness:1.2,minimumFeatureSize:.5,meshQuality:"standard"},editor:{gridSize:2,snap:true,safeMargin:5},elements:[
   {id:id(),name:"ILI9341 2,4″",category:"Displeje",shape:"roundedRectangle",operation:"cutThrough",x:70,y:43,width:52,height:40,rotation:0,locked:false,hidden:false},
   ...[112,140,168].map((x,i)=>({id:id(),name:`Tlačítko ${i+1}`,category:"Tlačítka",shape:"circle" as const,operation:"cutThrough" as const,x,y:42,diameter:16,rotation:0,locked:false,hidden:false})),
   ...[126,154].map((x,i)=>({id:id(),name:`LED ${i+1}`,category:"Kontrolky",shape:"circle" as const,operation:"cutThrough" as const,x,y:72,diameter:5,rotation:0,locked:false,hidden:false})),
