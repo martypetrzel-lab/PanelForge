@@ -592,6 +592,11 @@ export function Preview3D({ project }: { project: PanelProject }) {
   useEffect(() => {
     if (frontFast) return;
     const controller = new AbortController();
+    let requestTimedOut = false;
+    const requestTimer = setTimeout(() => {
+      requestTimedOut = true;
+      controller.abort();
+    }, 10_000);
     const loadingTimer = setTimeout(() => {
       setPreviewState("loading");
       setPreviewError("");
@@ -608,17 +613,26 @@ export function Preview3D({ project }: { project: PanelProject }) {
         return response.json();
       })
       .then((data) => {
+        clearTimeout(requestTimer);
         setExact(data.objects);
         setPreviewState("exact");
       })
       .catch((error) => {
-        if (error.name === "AbortError") return;
+        clearTimeout(requestTimer);
+        if (error.name === "AbortError" && !requestTimedOut) return;
         setExact(null);
-        setPreviewError(error instanceof Error ? error.message : "Přesný CAD náhled selhal.");
+        setPreviewError(
+          requestTimedOut
+            ? "CAD backend neodpověděl do 10 sekund."
+            : error instanceof Error
+              ? error.message
+              : "Přesný CAD náhled selhal.",
+        );
         setPreviewState("error");
       });
     return () => {
       clearTimeout(loadingTimer);
+      clearTimeout(requestTimer);
       controller.abort();
     };
   }, [frontFast, project]);

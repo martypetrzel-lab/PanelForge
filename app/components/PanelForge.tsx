@@ -185,11 +185,24 @@ function ExportModal({
       let blob: Blob;
       if (project.mounts.length || project.projectType !== "frontPanel") {
         const base = process.env.NEXT_PUBLIC_PANELFORGE_API ?? "http://localhost:8000";
-        const response = await fetch(`${base}/api/generate/${format}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ project }),
-        });
+        const controller = new AbortController();
+        const requestTimer = setTimeout(() => controller.abort(), 10_000);
+        let response: Response;
+        try {
+          response = await fetch(`${base}/api/generate/${format}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ project }),
+            signal: controller.signal,
+          });
+        } catch (error) {
+          if (error instanceof DOMException && error.name === "AbortError") {
+            throw new Error("CAD backend neodpověděl do 10 sekund.");
+          }
+          throw error;
+        } finally {
+          clearTimeout(requestTimer);
+        }
         if (!response.ok) {
           throw new Error(
             (await response.json().catch(() => null))?.detail ??

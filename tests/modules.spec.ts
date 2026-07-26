@@ -6,6 +6,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("Internal Panel: vlastní route, pohledy, přesun, uložení a 3D", async ({ page }) => {
+  await page.route("**/api/generate/preview", (route) => route.abort("connectionrefused"));
   await page.goto("/internal-panel");
   await expect(page.getByRole("status")).toContainText("automaticky uložen");
   await expect(page.getByRole("button", { name: "Vnitřní panel" })).toHaveClass(/active/);
@@ -28,6 +29,7 @@ test("Internal Panel: vlastní route, pohledy, přesun, uložení a 3D", async (
   await page.waitForTimeout(650);
   await page.reload();
   await expect(page.getByRole("textbox", { name: "Název projektu" })).toHaveValue("Vnitřní montážní panel");
+  await expect(page.getByRole("status")).toContainText("automaticky uložen");
   await page.getByRole("button", { name: "3D", exact: true }).click();
   await expect(page.getByText(/Přesný CAD náhled|Geometrie obsahuje chybu/)).toBeVisible({ timeout: 30_000 });
   await page.screenshot({ path: "test-results/internal-panel-1440x900.png", fullPage: true });
