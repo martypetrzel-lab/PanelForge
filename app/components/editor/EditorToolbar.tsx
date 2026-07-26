@@ -1,9 +1,6 @@
 "use client";
 
 import {
-  AlignCenter,
-  Box,
-  Braces,
   CirclePlus,
   Component,
   Download,
@@ -13,20 +10,14 @@ import {
   Grid3X3,
   Hexagon,
   Home,
-  Lock,
   Magnet,
-  Minus,
   MoreHorizontal,
   MousePointer2,
   Plus,
-  Redo2,
   RotateCcw,
   Save,
   Scan,
-  Shapes,
   Trash2,
-  Type,
-  Undo2,
 } from "lucide-react";
 import type { DesignerMode } from "../../lib/model";
 import type { EditorView } from "./types";
@@ -126,20 +117,12 @@ export function EditorToolbar(props: EditorToolbarProps) {
           <ToolButton label="Nový" onClick={props.onNew}><Plus size={15} /></ToolButton>
           <ToolButton label="Otevřít" onClick={props.onOpen}><FolderOpen size={15} /></ToolButton>
           <ToolButton label="Uložit" onClick={props.onSave}><Save size={15} /></ToolButton>
-          <ToolButton label="Zpět" disabled><Undo2 size={15} /></ToolButton>
-          <ToolButton label="Znovu" disabled><Redo2 size={15} /></ToolButton>
         </div>
         <div className="toolbar-group toolbar-secondary" aria-label="Přidání">
           <ToolButton label="Otvor" onClick={props.onAddCutout}><CirclePlus size={15} /></ToolButton>
           <ToolButton label="Komponenta" onClick={props.onAddComponent}><Component size={15} /></ToolButton>
-          <ToolButton label="Text" disabled><Type size={15} /></ToolButton>
-          <ToolButton label="Symbol" disabled><Shapes size={15} /></ToolButton>
-          <ToolButton label="Držák" disabled><Box size={15} /></ToolButton>
         </div>
         <div className="toolbar-group toolbar-secondary" aria-label="Úpravy">
-          <ToolButton label="Zarovnat" disabled><AlignCenter size={15} /></ToolButton>
-          <ToolButton label="Duplikovat" disabled><Braces size={15} /></ToolButton>
-          <ToolButton label="Zamknout" disabled><Lock size={15} /></ToolButton>
           <ToolButton label="Smazat" disabled={!props.hasSelection} onClick={props.onDelete}><Trash2 size={15} /></ToolButton>
         </div>
         <div className="toolbar-group" aria-label="Zobrazení">
@@ -163,7 +146,6 @@ export function EditorToolbar(props: EditorToolbarProps) {
               <button onClick={props.onCenter}><Home size={14} /> Vycentrovat</button>
               <button onClick={props.onResetZoom}><MousePointer2 size={14} /> Výchozí zoom</button>
               <button onClick={props.onResetLayout}><RotateCcw size={14} /> Obnovit rozložení</button>
-              <button disabled><Minus size={14} /> Konstrukční čára</button>
             </div>
           </details>
         </div>

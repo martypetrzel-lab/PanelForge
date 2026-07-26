@@ -56,12 +56,20 @@ function elementRadius(element: PanelElement) {
 
 function isCollision(element: PanelElement, project: PanelProject) {
   const radius = elementRadius(element);
-  return (
+  const outside = (
     element.x - radius.x < 0 ||
     element.y - radius.y < 0 ||
     element.x + radius.x > project.panel.width ||
     element.y + radius.y > project.panel.height
   );
+  if (outside) return true;
+  if (project.projectType !== "internalPanel" || !element.componentDefinitionId) return false;
+  return project.elements.some((other) => {
+    if (other.id === element.id || !other.componentDefinitionId) return false;
+    const otherRadius = elementRadius(other);
+    return Math.abs(element.x - other.x) < radius.x + otherRadius.x
+      && Math.abs(element.y - other.y) < radius.y + otherRadius.y;
+  });
 }
 
 export const ElementRenderer = memo(function ElementRenderer({
@@ -69,11 +77,13 @@ export const ElementRenderer = memo(function ElementRenderer({
   selected,
   collision,
   onPointerDown,
+  onClick,
 }: {
   element: PanelElement;
   selected: boolean;
   collision: boolean;
   onPointerDown: (event: React.PointerEvent<SVGElement>) => void;
+  onClick: (event: React.MouseEvent<SVGElement>) => void;
 }) {
   if (element.hidden) return null;
   const className = [
@@ -90,6 +100,9 @@ export const ElementRenderer = memo(function ElementRenderer({
         cy={element.y}
         r={(element.diameter ?? 10) / 2}
         onPointerDown={onPointerDown}
+        onClick={onClick}
+        role="button"
+        aria-label={`Prvek ${element.name}`}
       />
     );
   }
@@ -103,6 +116,9 @@ export const ElementRenderer = memo(function ElementRenderer({
       rx={element.shape === "roundedRectangle" ? 2 : 0}
       transform={`rotate(${element.rotation} ${element.x} ${element.y})`}
       onPointerDown={onPointerDown}
+      onClick={onClick}
+      role="button"
+      aria-label={`Prvek ${element.name}`}
     />
   );
 });
@@ -293,6 +309,9 @@ export const WorkspaceCanvas = forwardRef<WorkspaceHandle, WorkspaceProps>(
     const panRef = useRef<{ start: Point; viewport: ViewportState } | null>(null);
     const frameRef = useRef(0);
     const active = project.elements.find((element) => element.id === selectedIds.at(-1));
+    const rearView = project.projectType === "internalPanel" && project.modeSettings.internal.camera === "rear";
+    const displayToData = (point: Point): Point => rearView ? { x: project.panel.width - point.x, y: point.y } : point;
+    const dataToDisplay = (point: Point): Point => rearView ? { x: project.panel.width - point.x, y: point.y } : point;
 
     const updateViewport = useCallback((next: ViewportState) => {
       setViewport(next);
@@ -394,7 +413,7 @@ export const WorkspaceCanvas = forwardRef<WorkspaceHandle, WorkspaceProps>(
             : [element.id];
         setSelectedIds(nextIds);
         if (element.locked) return;
-        const world = screenToWorld(localPoint(event), viewport);
+        const world = displayToData(screenToWorld(localPoint(event), viewport));
         dragRef.current = {
           ids: nextIds,
           origin: world,
@@ -409,7 +428,7 @@ export const WorkspaceCanvas = forwardRef<WorkspaceHandle, WorkspaceProps>(
 
     const pointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
       const local = localPoint(event);
-      const world = screenToWorld(local, viewport);
+      const world = displayToData(screenToWorld(local, viewport));
       onPointerWorldChange(world);
       if (panRef.current) {
         updateViewport({
@@ -458,7 +477,7 @@ export const WorkspaceCanvas = forwardRef<WorkspaceHandle, WorkspaceProps>(
           setSelectedIds(
             project.elements
               .filter((element) => {
-                const screen = worldToScreen(element, viewport);
+                const screen = worldToScreen(dataToDisplay(element), viewport);
                 return screen.x >= left && screen.x <= right && screen.y >= top && screen.y <= bottom;
               })
               .map((element) => element.id),
@@ -503,22 +522,28 @@ export const WorkspaceCanvas = forwardRef<WorkspaceHandle, WorkspaceProps>(
           aria-label="2D pracovní plocha panelu"
         >
           <g transform={`translate(${viewport.panX} ${viewport.panY}) scale(${viewport.zoom})`}>
-            <PanelRenderer project={project} serviceZonesVisible={serviceZonesVisible} />
-            <g className="element-layer">
-              {project.elements.map((element) => (
-                <ElementRenderer
-                  key={element.id}
-                  element={element}
-                  selected={selectedIds.includes(element.id)}
-                  collision={isCollision(element, project)}
-                  onPointerDown={pointerDownElement(element)}
-                />
-              ))}
+            <g transform={rearView ? `translate(${project.panel.width} 0) scale(-1 1)` : undefined}>
+              <PanelRenderer project={project} serviceZonesVisible={serviceZonesVisible} />
+              <g className="element-layer">
+                {project.elements.map((element) => (
+                  <ElementRenderer
+                    key={element.id}
+                    element={element}
+                    selected={selectedIds.includes(element.id)}
+                    collision={isCollision(element, project)}
+                    onPointerDown={pointerDownElement(element)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setSelectedIds([element.id]);
+                    }}
+                  />
+                ))}
+              </g>
+              {active && <GuideOverlay active={active} panel={project.panel} />}
+              {dimensionsVisible && (
+                <DimensionOverlay project={project} active={active} zoom={viewport.zoom} />
+              )}
             </g>
-            {active && <GuideOverlay active={active} panel={project.panel} />}
-            {dimensionsVisible && (
-              <DimensionOverlay project={project} active={active} zoom={viewport.zoom} />
-            )}
           </g>
           {selectionRect && (
             <rect
@@ -537,47 +562,104 @@ export const WorkspaceCanvas = forwardRef<WorkspaceHandle, WorkspaceProps>(
   },
 );
 
+export function SideTechnicalView({ project }: { project: PanelProject }) {
+  const maxHeight = Math.max(project.panel.thickness, ...project.mounts.map((mount) => project.panel.thickness + mount.z + mount.mountHeight + mount.baseThickness));
+  return (
+    <div className="editor-workspace side-view" data-testid="editor-workspace">
+      <div className="view-badge">Boční technický pohled · +Z od zadní montážní strany</div>
+      <svg viewBox={`-10 -10 ${project.panel.width + 20} ${maxHeight + 35}`} aria-label="Boční pohled vnitřního panelu">
+        <rect x="0" y="0" width={project.panel.width} height={project.panel.thickness} className="side-panel" />
+        {project.mounts.map((mount) => (
+          <g key={mount.id}>
+            <rect x={mount.x - mount.width / 2} y={project.panel.thickness + mount.z} width={mount.width} height={mount.mountHeight} className="side-mount" />
+            <text x={mount.x} y={project.panel.thickness + mount.z + mount.mountHeight + 5}>{mount.name}</text>
+          </g>
+        ))}
+        <text x="0" y="-3">0 mm</text>
+        <text x={project.panel.width} y="-3" textAnchor="end">{project.panel.width} mm</text>
+      </svg>
+    </div>
+  );
+}
+
 export function Preview3D({ project }: { project: PanelProject }) {
-  const geometry = useMemo(() => {
-    const mesh = createMesh(project);
-    const next = new THREE.BufferGeometry();
-    next.setAttribute("position", new THREE.Float32BufferAttribute(mesh.vertices.flat(), 3));
-    next.setIndex(mesh.triangles.flat());
-    next.computeVertexNormals();
-    next.computeBoundingBox();
-    next.computeBoundingSphere();
-    next.center();
-    return next;
-  }, [project]);
+  const frontFast = project.projectType === "frontPanel" && !project.mounts.length;
+  const [exact, setExact] = useState<null | { name: string; vertices: number[][]; triangles: number[][] }[]>(null);
+  const [previewState, setPreviewState] = useState<"loading" | "exact" | "fallback" | "error">(
+    project.projectType === "frontPanel" ? "fallback" : "loading",
+  );
+  const [previewError, setPreviewError] = useState("");
+  useEffect(() => {
+    if (frontFast) return;
+    const controller = new AbortController();
+    const loadingTimer = setTimeout(() => {
+      setPreviewState("loading");
+      setPreviewError("");
+    }, 0);
+    const base = process.env.NEXT_PUBLIC_PANELFORGE_API ?? "http://localhost:8000";
+    fetch(`${base}/api/generate/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project }),
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error((await response.json().catch(() => null))?.detail ?? `CAD backend vrátil ${response.status}.`);
+        return response.json();
+      })
+      .then((data) => {
+        setExact(data.objects);
+        setPreviewState("exact");
+      })
+      .catch((error) => {
+        if (error.name === "AbortError") return;
+        setExact(null);
+        setPreviewError(error instanceof Error ? error.message : "Přesný CAD náhled selhal.");
+        setPreviewState("error");
+      });
+    return () => {
+      clearTimeout(loadingTimer);
+      controller.abort();
+    };
+  }, [frontFast, project]);
+  const geometries = useMemo(() => {
+    const source = (!frontFast && exact) ? exact : [{ name: "Panel", ...createMesh(project) }];
+    return source.map((mesh) => {
+      const next = new THREE.BufferGeometry();
+      next.setAttribute("position", new THREE.Float32BufferAttribute(mesh.vertices.flat(), 3));
+      next.setIndex(mesh.triangles.flat());
+      next.computeVertexNormals();
+      next.computeBoundingBox();
+      next.computeBoundingSphere();
+      return { name: mesh.name, geometry: next };
+    });
+  }, [exact, frontFast, project]);
+  const displayState = frontFast ? "fallback" : previewState;
   return (
     <div className="editor-workspace preview-3d" data-testid="editor-workspace">
-      <div className="view-badge">3D · rychlý náhled</div>
+      <div className={`view-badge ${displayState}`}>
+        {displayState === "loading" && "Generuji přesný náhled…"}
+        {displayState === "exact" && `Přesný CAD náhled · ${geometries.length} solidů`}
+        {displayState === "fallback" && "3D · rychlý náhled čelního panelu"}
+        {displayState === "error" && `Geometrie obsahuje chybu: ${previewError}`}
+      </div>
       <Canvas>
-        <PerspectiveCamera makeDefault position={[0, -170, 150]} fov={42} />
+        <PerspectiveCamera makeDefault position={[0, -220, 190]} fov={42} />
         <ambientLight intensity={1.2} />
         <directionalLight position={[100, -100, 180]} intensity={2.4} />
-        <mesh geometry={geometry} rotation={[Math.PI / 2, 0, 0]}>
-          <meshStandardMaterial
-            color={project.panel.previewColor}
-            roughness={0.55}
-            metalness={project.panel.material === "Hliník" ? 0.65 : 0.08}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-        {project.mounts.map((mount) => (
-          <mesh
-            key={mount.id}
-            position={[
-              mount.x - project.panel.width / 2,
-              project.panel.height / 2 - mount.y,
-              project.panel.thickness + mount.mountHeight / 2,
-            ]}
-          >
-            <boxGeometry args={[mount.width, mount.height, mount.mountHeight]} />
-            <meshStandardMaterial color="#5bd3ad" />
-          </mesh>
-        ))}
-        <gridHelper args={[320, 20, "#31534b", "#1c2b28"]} />
+        <group rotation={[Math.PI / 2, 0, 0]}>
+          {geometries.map(({ name, geometry }, index) => (
+            <mesh key={`${name}-${index}`} geometry={geometry}>
+              <meshStandardMaterial
+                color={index ? "#5bd3ad" : project.panel.previewColor}
+                roughness={0.55}
+                metalness={project.panel.material === "Hliník" ? 0.65 : 0.08}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+          ))}
+        </group>
+        <gridHelper args={[600, 30, "#31534b", "#1c2b28"]} />
         <OrbitControls makeDefault />
       </Canvas>
     </div>

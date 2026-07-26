@@ -11,21 +11,9 @@ import { EditorToolbar } from "./EditorToolbar";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { ResizableSidebar } from "./ResizableSidebar";
 import { StatusBar } from "./StatusBar";
-import { Preview3D, WorkspaceCanvas, type WorkspaceHandle } from "./Workspace";
+import { Preview3D, SideTechnicalView, WorkspaceCanvas, type WorkspaceHandle } from "./Workspace";
 import type { EditorShellProps } from "./types";
-
-function countIssues(project: EditorShellProps["project"]) {
-  return project.elements.filter((element) => {
-    const radiusX = element.diameter ? element.diameter / 2 : (element.width ?? 0) / 2;
-    const radiusY = element.diameter ? element.diameter / 2 : (element.height ?? 0) / 2;
-    return (
-      element.x - radiusX < 0 ||
-      element.y - radiusY < 0 ||
-      element.x + radiusX > project.panel.width ||
-      element.y + radiusY > project.panel.height
-    );
-  }).length;
-}
+import { validateProject } from "../../lib/validation";
 
 export function EditorShell(props: EditorShellProps) {
   const { setProject } = props;
@@ -96,6 +84,7 @@ export function EditorShell(props: EditorShellProps) {
     "--left-sidebar-width": `${leftColumn}px`,
     "--right-sidebar-width": `${rightColumn}px`,
   } as CSSProperties;
+  const issues = validateProject(props.project);
 
   return (
     <main className="editor-shell" ref={shellRef} style={style} data-testid="editor-shell">
@@ -129,6 +118,12 @@ export function EditorShell(props: EditorShellProps) {
         onExportManufacturing={props.onExportManufacturing}
         onResetLayout={resetLayout}
       />
+      {issues.length > 0 && (
+        <div className="validation-toast" role="alert">
+          <strong>Geometrie obsahuje {issues.length} {issues.length === 1 ? "chybu" : "chyb"}</strong>
+          <span>{issues[0].message}</span>
+        </div>
+      )}
       <ResizableSidebar
         side="left"
         width={leftSidebarWidth}
@@ -144,7 +139,9 @@ export function EditorShell(props: EditorShellProps) {
           onOpenCustom={props.openCustomComponent}
         />
       </ResizableSidebar>
-      {props.view === "2d" ? (
+      {props.view === "2d" && props.project.projectType === "internalPanel" && props.project.modeSettings.internal.camera === "side" ? (
+        <SideTechnicalView project={props.project} />
+      ) : props.view === "2d" ? (
         <WorkspaceCanvas
           ref={workspaceRef}
           project={props.project}
@@ -173,13 +170,14 @@ export function EditorShell(props: EditorShellProps) {
           setProject={props.setProject}
           selectedId={props.selectedIds.at(-1) ?? null}
           onCreateMount={props.createMount}
+          onReplaceProject={props.onReplaceProject}
         />
       </ResizableSidebar>
       <StatusBar
         project={props.project}
         pointer={pointer}
         viewport={viewport}
-        issueCount={countIssues(props.project)}
+        issueCount={issues.length}
       />
     </main>
   );

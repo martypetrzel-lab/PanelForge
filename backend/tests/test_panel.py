@@ -3,7 +3,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from app.main import Project, build_panel, printable_objects, stl_bytes, three_mf_bytes
+from app.main import Project, build_panel, build_project, printable_objects, stl_bytes, three_mf_bytes
 
 
 def project() -> Project:
@@ -160,3 +160,46 @@ def test_overlapping_mounts_report_3d_collision() -> None:
     data["mounts"].append(second)
     with pytest.raises(ValueError, match="kolidují v objemu"):
         Project.model_validate(data)
+
+
+def test_internal_cable_clip_and_template_edge_stop_are_joined_solids() -> None:
+    data = project().model_dump()
+    data["projectType"] = "template"
+    data["elements"] = [
+        {
+            "id": "stop",
+            "name": "Okrajový doraz",
+            "category": "Šablona",
+            "shape": "rectangle",
+            "operation": "additive",
+            "feature": "edgeStop",
+            "x": 60,
+            "y": 3,
+            "width": 110,
+            "height": 5,
+            "featureHeight": 10,
+        },
+        {
+            "id": "drill",
+            "name": "Vrtací otvor",
+            "category": "Šablona",
+            "shape": "circle",
+            "operation": "cutThrough",
+            "feature": "cutout",
+            "x": 20,
+            "y": 20,
+            "diameter": 5,
+        },
+    ]
+    solid = build_project(Project.model_validate(data)).solids().val()
+    assert solid.isValid()
+    assert solid.Volume() > 120 * 60 * 3
+
+
+def test_standoffs_with_ribs_and_platform_cable_opening_are_valid() -> None:
+    standoffs = project_with_mount("standoffs")
+    standoffs.mounts[0].ribCount = 8
+    assert build_project(standoffs).solids().val().isValid()
+    platform = project_with_mount("raisedPlatform")
+    platform.mounts[0].cableOpening = True
+    assert build_project(platform).solids().val().isValid()

@@ -40,7 +40,7 @@ class Element(BaseModel):
     category: str
     shape: Literal["circle", "rectangle", "roundedRectangle"]
     operation: Literal["cutThrough", "pocketFront", "additive"]
-    feature: Literal["cutout", "pcbStandoff", "dinRailMount", "cableTie"] = "cutout"
+    feature: Literal["cutout", "pcbStandoff", "dinRailMount", "cableTie", "cableClip", "reinforcementRib", "edgeStop", "guideBushing", "label"] = "cutout"
     x: float
     y: float
     width: float | None = Field(default=None, gt=0)
@@ -73,6 +73,8 @@ class ComponentMount(BaseModel):
     integrated: bool = True
     insertionDirection: Literal["front", "rear", "left", "right", "top"] = "top"
     removalDirection: Literal["front", "rear", "left", "right", "top"] = "top"
+    ribCount: int = Field(default=0, ge=0, le=24)
+    cableOpening: bool = False
 
 
 class ServiceZone(BaseModel):
@@ -102,12 +104,13 @@ class Project(BaseModel):
     @model_validator(mode="after")
     def validate_geometry(self) -> "Project":
         for element in self.elements:
-            radius = (element.diameter or max(element.width or 0, element.height or 0)) / 2
+            radius_x = (element.diameter or element.width or 0) / 2
+            radius_y = (element.diameter or element.height or 0) / 2
             if (
-                element.x - radius < 0
-                or element.y - radius < 0
-                or element.x + radius > self.panel.width
-                or element.y + radius > self.panel.height
+                element.x - radius_x < 0
+                or element.y - radius_y < 0
+                or element.x + radius_x > self.panel.width
+                or element.y + radius_y > self.panel.height
             ):
                 raise ValueError(f"Prvek „{element.name}“ přesahuje okraj panelu.")
             if element.operation == "pocketFront" and (element.depth or 1) >= self.panel.thickness:
@@ -187,6 +190,24 @@ def build_panel(project: Project) -> cq.Workplane:
                 slot = cq.Workplane("XY").center(x + dx, y).workplane(offset=-1).rect(2.5 + clearance, slot_height + clearance).extrude(project.panel.thickness + 2)
                 panel = panel.cut(slot)
             continue
+        if element.feature == "label":
+            label = cq.Workplane("XY").workplane(offset=project.panel.thickness).center(x, y).text(element.name, element.height or 5, element.featureHeight or .8, halign="center", valign="center")
+            panel = panel.union(label)
+            continue
+        if element.feature in {"cableClip", "reinforcementRib", "edgeStop"}:
+            width, length = element.width or 12, element.height or 4
+            height = element.featureHeight or (6 if element.feature == "cableClip" else 3)
+            feature = cq.Workplane("XY").workplane(offset=project.panel.thickness).center(x, y).rect(width, length).extrude(height)
+            if element.feature == "cableClip":
+                channel = cq.Workplane("XY").workplane(offset=project.panel.thickness + 2).center(x, y).rect(max(2, width - 4), max(2, length - 3)).extrude(height + 1)
+                feature = feature.cut(channel)
+            panel = panel.union(feature)
+            continue
+        if element.feature == "guideBushing":
+            outer = cq.Workplane("XY").workplane(offset=project.panel.thickness).center(x, y).circle((element.diameter or 10) / 2).extrude(element.featureHeight or 8)
+            inner = cq.Workplane("XY").workplane(offset=-1).center(x, y).circle((element.holeDiameter or 5) / 2).extrude(project.panel.thickness + (element.featureHeight or 8) + 2)
+            panel = panel.union(outer).cut(inner)
+            continue
         if element.operation == "additive":
             continue
         depth = project.panel.thickness + 2 if element.operation == "cutThrough" else (element.depth or 1)
@@ -212,12 +233,19 @@ def build_panel(project: Project) -> cq.Workplane:
                     panel = panel.union(post)
                     hole = cq.Workplane("XY").workplane(offset=-1).center(x + dx, y + dy).circle(mount.holeDiameter / 2).extrude(z + top + 2)
                     panel = panel.cut(hole)
+                    if mount.ribCount:
+                        rib_length = max(wall * 2.5, 4)
+                        rib_x = x + dx + (-rib_length / 2 if dx > 0 else rib_length / 2)
+                        panel = panel.union(cq.Workplane("XY").workplane(offset=z).center(rib_x, y + dy).rect(rib_length, wall).extrude(min(top, wall * 2)))
         elif mount.type == "raisedPlatform":
             platform = cq.Workplane("XY").workplane(offset=z + top).center(x, y).rect(w, h).extrude(mount.baseThickness)
             panel = panel.union(platform)
             for dx in (-w / 2 + wall * 1.5, w / 2 - wall * 1.5):
                 for dy in (-h / 2 + wall * 1.5, h / 2 - wall * 1.5):
                     panel = panel.union(cq.Workplane("XY").workplane(offset=z).center(x + dx, y + dy).circle(wall).extrude(top))
+            if mount.cableOpening:
+                cable = cq.Workplane("XY").workplane(offset=z + top - .2).center(x, y).rect(max(8, w * .3), max(5, h * .2)).extrude(mount.baseThickness + .4)
+                panel = panel.cut(cable)
         elif mount.type in {"snapFit", "edgeClips"}:
             for dx in (-w / 2 - mount.clearance - wall / 2, w / 2 + mount.clearance + wall / 2):
                 upright = cq.Workplane("XY").workplane(offset=z).center(x + dx, y).rect(wall, h + wall * 2).extrude(top + wall)
@@ -249,6 +277,41 @@ def build_panel(project: Project) -> cq.Workplane:
     return panel
 
 
+def generate_front_panel(project: Project) -> cq.Workplane:
+    return build_panel(project)
+
+
+def generate_internal_panel(project: Project) -> cq.Workplane:
+    return build_panel(project)
+
+
+def generate_component_mount(project: Project) -> cq.Workplane:
+    return build_panel(project)
+
+
+def generate_rack_panel(project: Project) -> cq.Workplane:
+    return build_panel(project)
+
+
+def generate_din_panel(project: Project) -> cq.Workplane:
+    return build_panel(project)
+
+
+def generate_template(project: Project) -> cq.Workplane:
+    return build_panel(project)
+
+
+def build_project(project: Project) -> cq.Workplane:
+    generators = {
+        "frontPanel": generate_front_panel,
+        "internalPanel": generate_internal_panel,
+        "componentMount": generate_component_mount,
+        "rackPanel": generate_rack_panel,
+        "template": generate_template,
+    }
+    return generators[project.projectType](project)
+
+
 def build_retaining_frame(mount: ComponentMount) -> cq.Workplane:
     outer = cq.Workplane("XY").rect(mount.width + mount.wallThickness * 4, mount.height + mount.wallThickness * 4).extrude(mount.baseThickness)
     inner = cq.Workplane("XY").rect(mount.width + mount.clearance, mount.height + mount.clearance).extrude(mount.baseThickness + 1)
@@ -260,7 +323,7 @@ def build_retaining_frame(mount: ComponentMount) -> cq.Workplane:
 
 
 def printable_objects(project: Project) -> list[tuple[str, cq.Workplane]]:
-    objects = [("Hlavní panel", build_panel(project))]
+    objects = [("Hlavní panel", build_project(project))]
     objects.extend((mount.name, build_retaining_frame(mount)) for mount in project.mounts if mount.type == "retainingFrame" or not mount.integrated)
     return objects
 
@@ -268,7 +331,7 @@ def printable_objects(project: Project) -> list[tuple[str, cq.Workplane]]:
 def stl_bytes(project: Project) -> bytes:
     with TemporaryDirectory() as directory:
         path = Path(directory) / "panel.stl"
-        exporters.export(build_panel(project), str(path), tolerance=.03, angularTolerance=.1)
+        exporters.export(build_project(project), str(path), tolerance=.03, angularTolerance=.1)
         return path.read_bytes()
 
 
@@ -313,6 +376,34 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allo
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "generator": "CadQuery panel"}
+
+
+@app.post("/api/generate/preview")
+def generate_preview(request: ExportRequest) -> dict:
+    try:
+        objects = []
+        for name, workplane in printable_objects(request.project):
+            shape = cast(cq.Shape, workplane.val())
+            vertices, triangles = shape.tessellate(.08)
+            box = shape.BoundingBox()
+            objects.append({
+                "name": name,
+                "vertices": [[point.x, point.y, point.z] for point in vertices],
+                "triangles": [list(triangle) for triangle in triangles],
+                "volume": shape.Volume(),
+                "boundingBox": {
+                    "min": [box.xmin, box.ymin, box.zmin],
+                    "max": [box.xmax, box.ymax, box.zmax],
+                },
+            })
+        return {
+            "projectType": request.project.projectType,
+            "valid": True,
+            "solidCount": len(objects),
+            "objects": objects,
+        }
+    except Exception as exc:
+        raise HTTPException(422, detail=f"Přesný náhled selhal: {exc}") from exc
 
 
 @app.post("/api/generate/stl")

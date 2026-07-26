@@ -1,7 +1,8 @@
 import { describe,expect,it } from "vitest";
 import { unzipSync,strFromU8 } from "fflate";
 import { bomRows,createMesh,stlBlob,svgBlob,threeMfBlob,validateMesh } from "../app/lib/geometry";
-import { sampleProject } from "../app/lib/model";
+import { componentMountProject, internalPanelProject, rackPanelProject, sampleProject, templateProject } from "../app/lib/model";
+import { validateProject } from "../app/lib/validation";
 import { componentLibrary } from "../app/lib/component-library";
 
 describe("výrobní exporty panelu",()=>{
@@ -46,7 +47,35 @@ describe("výrobní exporty panelu",()=>{
     expect(project.mounts).toEqual([]);
     expect(project.serviceZones).toEqual([]);
     expect(project.customComponents).toEqual([]);
-    expect(sampleProject().version).toBe(6);
+    expect(sampleProject().version).toBe(7);
+  });
+
+  it("má samostatné a validní výchozí projekty všech designerů",()=>{
+    const projects=[internalPanelProject(),componentMountProject(),rackPanelProject(),templateProject()];
+    expect(projects.map(project=>project.projectType)).toEqual(["internalPanel","componentMount","rackPanel","template"]);
+    for(const project of projects){
+      expect(project.version).toBe(7);
+      expect(project.elements.length).toBeGreaterThan(0);
+      expect(validateProject(project)).toEqual([]);
+    }
+  });
+
+  it("vrtací šablona drží přesnou rozteč a SVG osy v milimetrech",async()=>{
+    const project=templateProject();
+    const holes=project.elements.filter(item=>item.name.includes("Vrtací otvor"));
+    const xs=[...new Set(holes.map(item=>item.x))].sort((a,b)=>a-b);
+    const ys=[...new Set(holes.map(item=>item.y))].sort((a,b)=>a-b);
+    expect(xs[1]-xs[0]).toBe(120);
+    expect(ys[1]-ys[0]).toBe(30);
+    const svg=await svgBlob(project).text();
+    expect(svg).toContain('width="160mm"');
+    expect(svg).toContain('height="60mm"');
+    expect(svg).toContain('stroke-dasharray="2 1"');
+  });
+
+  it("rack presety vytvářejí 2U a šest modulů DIN",()=>{
+    expect(rackPanelProject("rack19").panel.height).toBeCloseTo(88.1,5);
+    expect(rackPanelProject("dinCover").panel.width).toBe(108);
   });
 
   it("má datově řízenou knihovnu s unikátními ID a platnými rozměry",()=>{
