@@ -3,12 +3,32 @@ import { zipSync, strToU8 } from "fflate";
 import type { PanelElement,PanelProject } from "./model";
 
 export type Mesh={vertices:number[][];triangles:number[][]};
-const cuboid=(x:number,y:number,z:number,w:number,h:number,d:number):Mesh=>{
-  const vertices=[[x,y,z],[x+w,y,z],[x+w,y+h,z],[x,y+h,z],[x,y,z+d],[x+w,y,z+d],[x+w,y+h,z+d],[x,y+h,z+d]];
-  const triangles=[[0,2,1],[0,3,2],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]];
-  return {vertices,triangles};
-};
+export type MeshValidation={watertight:boolean;volume:number;bounds:{min:number[];max:number[]};boundaryEdges:number};
 const merge=(parts:Mesh[]):Mesh=>{const vertices:number[][]=[],triangles:number[][]=[];for(const p of parts){const o=vertices.length;vertices.push(...p.vertices);triangles.push(...p.triangles.map(t=>t.map(i=>i+o)))}return{vertices,triangles}};
+const roundedRing=(w:number,h:number,r:number,cx=0,cy=0,segments=8):number[][]=>{
+  const rr=Math.max(0,Math.min(r,w/2,h/2)),corners=[[w/2-rr,h/2-rr,0],[-w/2+rr,h/2-rr,Math.PI/2],[-w/2+rr,-h/2+rr,Math.PI], [w/2-rr,-h/2+rr,Math.PI*1.5]];
+  if(rr===0)return [[cx+w/2,cy+h/2],[cx-w/2,cy+h/2],[cx-w/2,cy-h/2],[cx+w/2,cy-h/2]];
+  return corners.flatMap(([x,y,a])=>Array.from({length:segments},(_,i)=>[cx+x+Math.cos(a+i/(segments-1)*Math.PI/2)*rr,cy+y+Math.sin(a+i/(segments-1)*Math.PI/2)*rr]));
+};
+const cap=(outer:number[][],holes:number[][][],z:number,up:boolean):Mesh=>{
+  const rings=[outer,...holes],vertices=rings.flat().map(([x,y])=>[x,y,z]),flat=rings.flat(2),holeIdx:number[]=[];let count=outer.length;holes.forEach(h=>{holeIdx.push(count);count+=h.length});
+  const idx=earcut(flat,holeIdx,2),triangles:number[][]=[];for(let i=0;i<idx.length;i+=3)triangles.push(up?[idx[i],idx[i+1],idx[i+2]]:[idx[i],idx[i+2],idx[i+1]]);
+  return{vertices,triangles};
+};
+const side=(ring:number[][],z0:number,z1:number,inward=false):Mesh=>{
+  const n=ring.length,vertices=[...ring.map(([x,y])=>[x,y,z0]),...ring.map(([x,y])=>[x,y,z1])],triangles:number[][]=[];
+  for(let i=0;i<n;i++){const a=i,b=(i+1)%n;triangles.push(...(inward?[[a,b+n,b],[a,a+n,b+n]]:[[a,b,b+n],[a,b+n,a+n]]))}
+  return{vertices,triangles};
+};
+export function validateMesh(m:Mesh):MeshValidation{
+  if(!m.vertices.length||!m.triangles.length)throw new Error("Model neobsahuje geometrii.");
+  const key=(v:number[])=>v.map(x=>x.toFixed(5)).join(","),edges=new Map<string,number>();let volume=0;
+  const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
+  for(const v of m.vertices)for(let i=0;i<3;i++){min[i]=Math.min(min[i],v[i]);max[i]=Math.max(max[i],v[i])}
+  for(const [ia,ib,ic] of m.triangles){const a=m.vertices[ia],b=m.vertices[ib],c=m.vertices[ic];volume+=(a[0]*(b[1]*c[2]-b[2]*c[1])-a[1]*(b[0]*c[2]-b[2]*c[0])+a[2]*(b[0]*c[1]-b[1]*c[0]))/6;for(const [u,v] of [[a,b],[b,c],[c,a]]){const ks=[key(u),key(v)].sort().join("|");edges.set(ks,(edges.get(ks)??0)+1)}}
+  const boundaryEdges=[...edges.values()].filter(n=>n!==2).length;
+  return{watertight:boundaryEdges===0,volume:Math.abs(volume),bounds:{min,max},boundaryEdges};
+}
 const ring=(e:PanelElement,clearance:number):number[][]=>{
   if(e.shape==="circle"){
     const r=(e.diameter??10)/2+clearance/2,n=32;
@@ -29,18 +49,18 @@ export function createMesh(p:PanelProject):Mesh{
   return {vertices,triangles};
 }
 export function createEnclosureMesh(p:PanelProject):Mesh{
-  const e=p.enclosure,w=e.width,h=e.height,d=e.depth,t=e.wallThickness,b=e.bottomThickness;
-  return merge([
-    cuboid(0,-h,-d,w,h,b),
-    cuboid(0,-h,-d+b,t,h,d-b),
-    cuboid(w-t,-h,-d+b,t,h,d-b),
-    cuboid(t,-h,-d+b,w-2*t,t,d-b),
-    cuboid(t,-t,-d+b,w-2*t,t,d-b),
-  ]);
+  const e=p.enclosure,w=e.width,h=e.height,z=e.depth,t=e.wallThickness,b=e.bottomThickness,r=Math.min(e.cornerRadius,w/2,h/2);
+  if(w<=2*t||h<=2*t||z<=b)throw new Error("Vnitřní dutina krabičky by zanikla.");
+  const outer=roundedRing(w,h,r,w/2,-h/2),inner=roundedRing(w-2*t,h-2*t,Math.max(0,r-t),w/2,-h/2);
+  return merge([cap(outer,[],0,false),side(outer,0,z,false),cap(outer,[inner],z,true),side(inner,b,z,true),cap(inner,[],b,true)]);
 }
 export function createLidMesh(p:PanelProject):Mesh{
-  const e=p.enclosure,c=e.lidClearance;
-  return cuboid(c,-e.height+c,p.panel.thickness+1,e.width-2*c,e.height-2*c,e.lidThickness);
+  const e=p.enclosure,c=e.lidClearance,t=e.lidThickness,r=e.cornerRadius,w=e.width,h=e.height,lipH=Math.min(3,Math.max(1,t));
+  const plateOuter=roundedRing(w,h,r,w/2,-h/2),lipOuter=roundedRing(w-2*e.wallThickness-2*c,h-2*e.wallThickness-2*c,Math.max(0,r-e.wallThickness-c),w/2,-h/2);
+  const lipInner=roundedRing(w-2*e.wallThickness-2*c-1.6,h-2*e.wallThickness-2*c-1.6,Math.max(0,r-e.wallThickness-c-.8),w/2,-h/2);
+  const plate=merge([cap(plateOuter,[],0,false),side(plateOuter,0,t,false),cap(plateOuter,[],t,true)]);
+  const lip=merge([cap(lipOuter,[lipInner],-lipH,false),side(lipOuter,-lipH,0,false),side(lipInner,-lipH,0,true)]);
+  return merge([plate,lip]);
 }
 const normal=(a:number[],b:number[],c:number[])=>{const u=b.map((v,i)=>v-a[i]),v=c.map((x,i)=>x-a[i]);const q=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],l=Math.hypot(...q)||1;return q.map(x=>x/l)};
 export function meshStlBlob(m:Mesh){

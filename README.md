@@ -64,8 +64,16 @@ Polohy jsou odvozené od středu prvku. Vzdálenost od levé hrany je `x − pol
 
 ## Krabička a kolize
 
-Krabička se skládá z uzavřeného dna a čtyř uzavřených stěn, takže její vnitřní prostor zůstává dutý. Víko je samostatný výrobní objekt s nastavitelnou vůlí. Režim Sestava poskytuje základní vizuální kontrolu kompatibility; plný prostorový collision engine a obálky elektronických součástek jsou následující fáze.
+Korpus vzniká jako jediná uzavřená triangulovaná skořepina. Vnější a vnitřní zaoblený obvod sdílejí souvislé horní mezikruží; vnější stěna sahá od dna po horní hranu, vnitřní stěna od horní plochy dna po horní hranu a uzavírá ji vnitřní podlaha. Nevznikají tedy samostatné překrývající se desky. Validátor před testy svaří shodné souřadnice hran a ověřuje, že každou geometrickou hranu sdílejí právě dva trojúhelníky.
+
+Víko je samostatný výrobní objekt. Obsahuje hlavní desku a spodní obvodové vodicí osazení zmenšené o nastavenou boční vůli. V běžném náhledu je v montážní poloze; lze ho zobrazit otevřené, vedle korpusu nebo v tiskové orientaci.
+
+Osy krabičky jsou X = šířka, Y = hloubka a Z = výška. Lokální model má počátek v levém zadním rohu dna. Náhled pouze transformuje celý hotový mesh, jednotlivé stěny už nemají vlastní transformace.
+
+Aktuální geometrická validace kontroluje existenci dutiny, kladný objem, bounding box, výšku, kladnou vůli víka a uzavřenost korpusu. Automatické testy spustíte pomocí `npm run test:exports`.
 
 ## Známá omezení
 
-První výrobní verze podporuje kruhové, obdélníkové a zaoblené obdélníkové průchozí otvory. Klientský export zaoblené obdélníky zatím tesselluje jako obdélníky. Text, otvory ve stěnách krabičky, PCB sloupky, obecné parametrické vazby, úplná historie a přesná prostorová kontrola kolizí jsou navazující funkce a v rozhraní nejsou vydávány za hotové. Doporučený další krok je rozšíření CadQuery backendu o krabičku, sloupky a serverový glTF náhled.
+Plně funkční je šroubovací základní korpus, zaoblená dutina, parametrické stěny a dno, samostatné víko s vodicím osazením, čtyři polohy náhledu a STL/3MF export. Zacvakávací a těsněná varianta jsou v nabídce výslovně označené jako připravované a nemají falešný výrobní export.
+
+Montážní sloupky, šroubové otvory, těsnicí drážka, otvory v jednotlivých stěnách, pant, DIN lišta, PCB sloupky a montážní příruby zatím nejsou implementované. Víko je složené z desky a osazení ve stejném exportním objektu; další iterace má provést přesný boolean union i na serverovém CadQuery B-Repu a doplnit kontrolu jednoho solidu také pro víko. Panelový klientský export zaoblené obdélníky stále tesselluje jako obdélníky.
