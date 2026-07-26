@@ -12,17 +12,15 @@
     "test": "vitest run --config vitest.config.ts",
     "test:e2e": "node --test tests/rendered-html.test.mjs",
     "test:exports": "vitest run --config vitest.config.ts tests/exports.test.ts",
-    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
-    "db:generate": "drizzle-kit generate"
+    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.7",
     "@react-three/fiber": "^9.6.1",
-    "drizzle-orm": "0.45.2",
     "earcut": "^3.2.3",
     "fflate": "^0.8.3",
     "lucide-react": "^1.27.0",
-    "next": "16.2.6",
+    "next": "16.2.12",
     "react": "19.2.6",
     "react-dom": "19.2.6",
     "three": "^0.185.1",
@@ -40,9 +38,8 @@
     "@vitejs/plugin-react": "6.0.2",
     "@vitejs/plugin-rsc": "0.5.26",
     "cross-env": "^10.1.0",
-    "drizzle-kit": "0.31.10",
     "eslint": "9.39.4",
-    "eslint-config-next": "16.2.6",
+    "eslint-config-next": "16.2.12",
     "react-server-dom-webpack": "19.2.6",
     "tailwindcss": "4.2.1",
     "typescript": "5.9.3",
@@ -50,6 +47,10 @@
     "vite": "8.0.13",
     "vitest": "^4.1.10",
     "wrangler": "4.92.0"
+  },
+  "overrides": {
+    "postcss": "8.5.23",
+    "sharp": "0.35.3"
   },
   "type": "module"
 }

@@ -1,0 +1,23 @@
+name: Návrh funkce
+description: Navrhněte praktické rozšíření PanelForge.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: feature
+    attributes: { label: Popis funkce }
+    validations: { required: true }
+  - type: textarea
+    id: use
+    attributes: { label: Praktické použití }
+    validations: { required: true }
+  - type: textarea
+    id: behavior
+    attributes: { label: Očekávané chování }
+    validations: { required: true }
+  - type: input
+    id: type
+    attributes: { label: Typ panelu nebo komponenty }
+  - type: textarea
+    id: dimensions
+    attributes: { label: Rozměry nebo datasheet, description: "Uveďte zdroj rozměrů a odkaz na datasheet, pokud existuje." }

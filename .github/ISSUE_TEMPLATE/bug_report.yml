@@ -1,0 +1,36 @@
+name: Hlášení chyby
+description: Nahlaste reprodukovatelný problém PanelForge.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes: { label: Popis chyby }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: Kroky reprodukce, placeholder: "1. Otevřete…\n2. Vložte…\n3. Exportujte…" }
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: Očekávané chování }
+    validations: { required: true }
+  - type: textarea
+    id: actual
+    attributes: { label: Skutečné chování }
+    validations: { required: true }
+  - type: input
+    id: browser
+    attributes: { label: Prohlížeč a verze }
+  - type: input
+    id: os
+    attributes: { label: Operační systém }
+  - type: input
+    id: version
+    attributes: { label: Verze nebo commit PanelForge }
+  - type: textarea
+    id: screenshot
+    attributes: { label: Screenshot nebo video }
+  - type: textarea
+    id: project
+    attributes: { label: Ukázkový JSON projekt, description: "Odstraňte citlivé údaje a přiložte minimální projekt, pokud je relevantní." }
