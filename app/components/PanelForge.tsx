@@ -1,87 +1,435 @@
 "use client";
-import { useEffect,useMemo,useRef,useState } from "react";
-import { AlertTriangle,Box,CirclePlus,Download,FileDown,Hexagon,Plus,Save,Trash2,Upload,Wrench,X } from "lucide-react";
-import { Canvas } from "@react-three/fiber";
-import { OrbitControls,PerspectiveCamera } from "@react-three/drei";
-import * as THREE from "three";
-import { ComponentMountType,componentById,PanelComponentDefinition } from "../lib/component-library";
-import { definitions,LibraryDefinition,PanelElement,PanelProject,sampleProject } from "../lib/model";
-import { bomCsvBlob,bomJsonBlob,createMesh,download,stlBlob,svgBlob,threeMfBlob } from "../lib/geometry";
 
-type DesignerMode=PanelProject["projectType"];
-const modeLabels:Record<DesignerMode,string>={frontPanel:"Čelní panel",internalPanel:"Vnitřní panel",componentMount:"Držáky",rackPanel:"Rack & DIN",template:"Šablona"};
-const mountLabels:Record<ComponentMountType,string>={standoffs:"PCB sloupky",snapFit:"Zacvakávací držák",slideRails:"Zasouvací kolejničky",raisedPlatform:"Vystouplá plocha",recessedPocket:"Zapuštěná kapsa",retainingFrame:"Přítlačný rámeček",edgeClips:"Rohové klipy",dinClip:"DIN klip",custom:"Vlastní"};
-const slug=(s:string)=>s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"panel";
+import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, Download, X } from "lucide-react";
+import type {
+  ComponentMountType,
+  PanelComponentDefinition,
+} from "../lib/component-library";
+import { componentById } from "../lib/component-library";
+import {
+  bomCsvBlob,
+  bomJsonBlob,
+  download,
+  stlBlob,
+  svgBlob,
+  threeMfBlob,
+} from "../lib/geometry";
+import {
+  sampleProject,
+  type DesignerMode,
+  type LibraryDefinition,
+  type PanelElement,
+  type PanelProject,
+} from "../lib/model";
+import { EditorShell } from "./editor/EditorShell";
 
-function ElementShape({element,selected,onDown}:{element:PanelElement;selected:boolean;onDown:(event:React.PointerEvent<SVGElement>)=>void}){
-  if(element.hidden)return null;
-  if(element.shape==="circle")return <circle className={`element ${selected?"selected":""}`} cx={element.x} cy={element.y} r={(element.diameter??10)/2} onPointerDown={onDown}/>;
-  return <rect className={`element ${selected?"selected":""}`} x={element.x-(element.width??10)/2} y={element.y-(element.height??10)/2} width={element.width??10} height={element.height??10} rx={element.shape==="roundedRectangle"?2:0} onPointerDown={onDown}/>;
+const mountLabels: Record<ComponentMountType, string> = {
+  standoffs: "PCB sloupky",
+  snapFit: "Zacvakávací držák",
+  slideRails: "Zasouvací kolejničky",
+  raisedPlatform: "Vystouplá plocha",
+  recessedPocket: "Zapuštěná kapsa",
+  retainingFrame: "Přítlačný rámeček",
+  edgeClips: "Rohové klipy",
+  dinClip: "DIN klip",
+  custom: "Vlastní",
+};
+
+const slug = (value: string) =>
+  value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "") || "panel";
+
+function normalizeProject(data: Partial<PanelProject>): PanelProject {
+  const fresh = sampleProject();
+  if (!data.panel || !Array.isArray(data.elements)) throw new Error("Neplatný projekt");
+  return {
+    ...fresh,
+    id: data.id ?? fresh.id,
+    name: data.name ?? fresh.name,
+    projectType: ([
+      "frontPanel",
+      "internalPanel",
+      "componentMount",
+      "rackPanel",
+      "template",
+    ].includes(String(data.projectType))
+      ? data.projectType
+      : "frontPanel") as DesignerMode,
+    panel: { ...fresh.panel, ...data.panel },
+    manufacturing: { ...fresh.manufacturing, ...data.manufacturing },
+    editor: { ...fresh.editor, ...data.editor },
+    elements: data.elements.map((item) => ({ ...item, feature: item.feature ?? "cutout" })),
+    mounts: data.mounts ?? [],
+    serviceZones: data.serviceZones ?? [],
+    constructionGeometry: data.constructionGeometry ?? [],
+    constraints: data.constraints ?? [],
+    customComponents: data.customComponents ?? [],
+    version: 6,
+  };
 }
 
-function Editor({project,setProject,selected,setSelected}:{project:PanelProject;setProject:React.Dispatch<React.SetStateAction<PanelProject>>;selected:string|null;setSelected:(id:string|null)=>void}){
-  const svg=useRef<SVGSVGElement>(null),drag=useRef<{id:string;dx:number;dy:number}|null>(null),[dragging,setDragging]=useState(false);
-  const point=(event:React.PointerEvent)=>{const p=svg.current!.createSVGPoint();p.x=event.clientX;p.y=event.clientY;const q=p.matrixTransform(svg.current!.getScreenCTM()!.inverse());return{x:q.x,y:q.y}};
-  const down=(element:PanelElement)=>(event:React.PointerEvent<SVGElement>)=>{event.stopPropagation();if(element.locked)return;const p=point(event);drag.current={id:element.id,dx:p.x-element.x,dy:p.y-element.y};setDragging(true);setSelected(element.id);event.currentTarget.setPointerCapture(event.pointerId)};
-  const move=(event:React.PointerEvent)=>{if(!drag.current)return;const p=point(event),grid=event.altKey?0:project.editor.snap?project.editor.gridSize:0,snap=(v:number)=>grid?Math.round(v/grid)*grid:v;setProject(old=>{let x=snap(p.x-drag.current!.dx),y=snap(p.y-drag.current!.dy);if(!event.altKey){if(Math.abs(x-old.panel.width/2)<2)x=old.panel.width/2;if(Math.abs(y-old.panel.height/2)<2)y=old.panel.height/2;for(const other of old.elements)if(other.id!==drag.current!.id){if(Math.abs(x-other.x)<1.5)x=other.x;if(Math.abs(y-other.y)<1.5)y=other.y}}return{...old,updatedAt:new Date().toISOString(),elements:old.elements.map(e=>e.id===drag.current!.id?{...e,x,y}:e)}})};
-  const active=project.elements.find(e=>e.id===selected),rx=active?active.diameter?active.diameter/2:(active.width??0)/2:0,ry=active?active.diameter?active.diameter/2:(active.height??0)/2:0;
-  const edit=(key:"x"|"y",value:number)=>setProject(p=>({...p,elements:p.elements.map(e=>e.id===selected?{...e,[key]:value}:e)}));
-  return <div className="workspace" onPointerMove={move} onPointerUp={()=>{drag.current=null;setDragging(false)}}>
-    <div className="canvas-wrap"><svg ref={svg} className="panel-svg" viewBox={`-14 -12 ${project.panel.width+28} ${project.panel.height+24}`} onPointerDown={()=>setSelected(null)}>
-      <rect className="panel-body" width={project.panel.width} height={project.panel.height} rx={project.panel.cornerRadius}/><rect className="safe" x={project.editor.safeMargin} y={project.editor.safeMargin} width={project.panel.width-project.editor.safeMargin*2} height={project.panel.height-project.editor.safeMargin*2} rx={Math.max(0,project.panel.cornerRadius-1)}/>
-      {project.serviceZones.filter(zone=>!zone.hidden).map(zone=><rect key={zone.id} className="service-zone" x={zone.x-zone.width/2} y={zone.y-zone.height/2} width={zone.width} height={zone.height}/>)}
-      {project.mounts.map(mount=><rect key={mount.id} className="mount-shape" x={mount.x-mount.width/2} y={mount.y-mount.height/2} width={mount.width} height={mount.height}/>)}
-      {dragging&&active&&<><line className="guide" x1={active.x} y1={0} x2={active.x} y2={project.panel.height}/><line className="guide" x1={0} y1={active.y} x2={project.panel.width} y2={active.y}/><line className="measure" x1={0} y1={active.y} x2={active.x-rx} y2={active.y}/><line className="measure" x1={active.x} y1={0} x2={active.x} y2={active.y-ry}/></>}
-      {project.elements.map(element=><ElementShape key={element.id} element={element} selected={element.id===selected} onDown={down(element)}/>)}
-      <text className="dimensions" x={project.panel.width/2} y={-5}>{project.panel.width} mm</text><text className="dimensions" transform={`translate(-7 ${project.panel.height/2}) rotate(-90)`}>{project.panel.height} mm</text>
-    </svg></div>
-    {active&&<div className={`live-dims ${dragging?"moving":""}`}><b>{dragging?"Živé kóty":"Přesné umístění"}</b><label>X středu <input type="number" step=".1" value={active.x} onChange={e=>edit("x",Number(e.target.value))}/> mm</label><label>Y středu <input type="number" step=".1" value={active.y} onChange={e=>edit("y",Number(e.target.value))}/> mm</label><div><span>← {(active.x-rx).toFixed(1)}</span><span>→ {(project.panel.width-active.x-rx).toFixed(1)}</span><span>↑ {(active.y-ry).toFixed(1)}</span><span>↓ {(project.panel.height-active.y-ry).toFixed(1)}</span></div><small>od hran panelu · Alt vypne přichycení</small></div>}
-  </div>;
+function CustomComponentModal({
+  close,
+  create,
+}: {
+  close: () => void;
+  create: (definition: PanelComponentDefinition) => void;
+}) {
+  const [name, setName] = useState("Vlastní modul");
+  const [width, setWidth] = useState(40);
+  const [height, setHeight] = useState(25);
+  const [depth, setDepth] = useState(12);
+  const finish = () =>
+    create({
+      id: `custom-${crypto.randomUUID()}`,
+      name,
+      category: "Vlastní komponenty",
+      verificationStatus: "custom",
+      pcb: { width, height, thickness: 1.6 },
+      rearEnvelope: { width, height, depth },
+      mountingHoles: [],
+      serviceZones: [
+        {
+          type: "maintenance",
+          width: width + 10,
+          height: height + 10,
+          depth: depth + 15,
+        },
+      ],
+      compatibleMountTypes: [
+        "standoffs",
+        "snapFit",
+        "slideRails",
+        "raisedPlatform",
+        "retainingFrame",
+      ],
+      tags: ["vlastní"],
+    });
+  return (
+    <div className="modal-backdrop">
+      <div className="modal">
+        <div className="modal-head">
+          <div>
+            <h2>Vlastní komponenta</h2>
+            <p>Komponenta se uloží do lokální knihovny projektu.</p>
+          </div>
+          <button className="btn icon" onClick={close} aria-label="Zavřít"><X size={16} /></button>
+        </div>
+        <div className="field">
+          <label>Název</label>
+          <input value={name} onChange={(event) => setName(event.target.value)} />
+        </div>
+        <div className="field-row">
+          <div className="field">
+            <label>Šířka PCB <span>mm</span></label>
+            <input type="number" min="1" value={width} onChange={(event) => setWidth(Number(event.target.value))} />
+          </div>
+          <div className="field">
+            <label>Výška PCB <span>mm</span></label>
+            <input type="number" min="1" value={height} onChange={(event) => setHeight(Number(event.target.value))} />
+          </div>
+        </div>
+        <div className="field">
+          <label>Celková výška <span>mm</span></label>
+          <input type="number" min="1" value={depth} onChange={(event) => setDepth(Number(event.target.value))} />
+        </div>
+        <div className="modal-actions">
+          <button className="btn" onClick={close}>Zrušit</button>
+          <button className="btn primary" disabled={!name || width <= 0 || height <= 0 || depth <= 0} onClick={finish}>
+            Uložit a vložit
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
-function Preview3D({project}:{project:PanelProject}){
-  const geometry=useMemo(()=>{const mesh=createMesh(project),g=new THREE.BufferGeometry();g.setAttribute("position",new THREE.Float32BufferAttribute(mesh.vertices.flat(),3));g.setIndex(mesh.triangles.flat());g.computeVertexNormals();g.computeBoundingBox();g.computeBoundingSphere();g.center();return g},[project]);
-  return <div className="workspace"><div className="view-badge">{modeLabels[project.projectType]} · rychlý náhled</div><Canvas><PerspectiveCamera makeDefault position={[0,-170,150]} fov={42}/><ambientLight intensity={1.2}/><directionalLight position={[100,-100,180]} intensity={2.4}/><mesh geometry={geometry} rotation={[Math.PI/2,0,0]}><meshStandardMaterial color={project.panel.previewColor} roughness={.55} metalness={project.panel.material==="Hliník"?.65:.08} side={THREE.DoubleSide}/></mesh>{project.mounts.map(mount=><mesh key={mount.id} position={[mount.x-project.panel.width/2,project.panel.height/2-mount.y,project.panel.thickness+mount.mountHeight/2]}><boxGeometry args={[mount.width,mount.height,mount.mountHeight]}/><meshStandardMaterial color="#5bd3ad"/></mesh>)}<gridHelper args={[320,20,"#31534b","#1c2b28"]}/><OrbitControls makeDefault/></Canvas></div>;
+function ExportModal({
+  project,
+  close,
+}: {
+  project: PanelProject;
+  close: () => void;
+}) {
+  const [format, setFormat] = useState<"stl" | "3mf">("3mf");
+  const [busy, setBusy] = useState(false);
+  const approximate = project.elements.filter(
+    (element) => element.verificationStatus === "approximate",
+  );
+  const generate = async () => {
+    if (
+      approximate.length &&
+      !confirm(`Projekt obsahuje ${approximate.length} orientačních komponent. Exportovat i tak?`)
+    ) return;
+    setBusy(true);
+    try {
+      let blob: Blob;
+      if (project.mounts.length) {
+        const base = process.env.NEXT_PUBLIC_PANELFORGE_API ?? "http://localhost:8000";
+        const response = await fetch(`${base}/api/generate/${format}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ project }),
+        });
+        if (!response.ok) {
+          throw new Error(
+            (await response.json().catch(() => null))?.detail ??
+              "Přesný CAD backend není dostupný.",
+          );
+        }
+        blob = await response.blob();
+      } else {
+        blob = format === "stl" ? stlBlob(project) : threeMfBlob(project);
+      }
+      download(blob, `${slug(project.name)}.${format}`);
+      close();
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "Export selhal.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && close()}>
+      <div className="modal">
+        <div className="modal-head">
+          <div>
+            <h2>Výrobní export</h2>
+            <p>{project.mounts.length ? "Přesný CadQuery model s držáky." : "Uzavřený panel ve skutečném měřítku."}</p>
+          </div>
+          <button className="btn icon" onClick={close} aria-label="Zavřít"><X size={16} /></button>
+        </div>
+        <div className="export-cards">
+          <button className={`export-card ${format === "3mf" ? "active" : ""}`} onClick={() => setFormat("3mf")}>
+            <b>3MF · doporučeno</b><span>Pojmenované samostatné objekty</span>
+          </button>
+          <button className={`export-card ${format === "stl" ? "active" : ""}`} onClick={() => setFormat("stl")}>
+            <b>Binární STL</b><span>Integrovaný výrobní díl</span>
+          </button>
+        </div>
+        {approximate.length > 0 && <div className="notice"><AlertTriangle size={13} />{approximate.map((item) => item.name).join(", ")}</div>}
+        <div className="summary">
+          <div><b>{project.panel.width} × {project.panel.height}</b><span>Rozměr mm</span></div>
+          <div><b>{project.elements.length}</b><span>Komponent</span></div>
+          <div><b>{project.mounts.length}</b><span>Držáků</span></div>
+          <div><b>{1 + project.mounts.filter((mount) => !mount.integrated).length}</b><span>Objektů</span></div>
+        </div>
+        <div className="modal-actions">
+          <button className="btn" onClick={() => download(bomCsvBlob(project), `${slug(project.name)}-kusovnik.csv`)}>Kusovník CSV</button>
+          <button className="btn" onClick={() => download(bomJsonBlob(project), `${slug(project.name)}-kusovnik.json`)}>Kusovník JSON</button>
+          <button className="btn" onClick={close}>Zrušit</button>
+          <button className="btn primary" disabled={busy} onClick={generate}>
+            <Download size={15} />{busy ? "Generuji…" : "Vygenerovat"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
-function Library({add,mode,custom,openCustom}:{add:(definition:LibraryDefinition)=>void;mode:DesignerMode;custom:PanelComponentDefinition[];openCustom:()=>void}){
-  const customDefinitions:LibraryDefinition[]=custom.map(item=>({id:item.id,name:item.name,category:item.category,shape:item.cutout?.shape==="circle"?"circle":item.cutout?.shape==="roundedRectangle"?"roundedRectangle":"rectangle",width:item.cutout?.width??item.pcb?.width,height:item.cutout?.height??item.pcb?.height,diameter:item.cutout?.diameter,cutout:Boolean(item.cutout),verificationStatus:item.verificationStatus,compatibleMountTypes:item.compatibleMountTypes,modes:item.cutout?["frontPanel","rackPanel","template"]:["internalPanel","componentMount","rackPanel"]}));
-  const available=[...customDefinitions,...definitions].filter(definition=>(definition.modes as string[]).includes(mode));
-  const [query,setQuery]=useState(""),[category,setCategory]=useState("Vše"),categories=["Vše",...new Set(available.map(item=>item.category))];
-  const list=available.filter(definition=>(category==="Vše"||definition.category===category)&&definition.name.toLowerCase().includes(query.toLowerCase()));
-  return <aside className="sidebar"><div className="section"><div className="section-title">{modeLabels[mode]} <button className="text-action" onClick={openCustom}>Vlastní +</button></div><input className="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder={`Hledat v ${available.length} komponentách…`}/><div className="categories">{categories.map(item=><button key={item} onClick={()=>setCategory(item)} className={`chip ${item===category?"active":""}`}>{item}</button>)}</div></div><div className="section"><div className="library-list">{list.map(definition=><button key={definition.id} className="library-item" onClick={()=>add(definition)}><div className="lib-icon">{definition.shape==="circle"?<CirclePlus size={17}/>:<Box size={17}/>}</div><div><strong>{definition.name}</strong><span>{definition.category} · {definition.verificationStatus==="datasheetVerified"?"ověřeno":"orientační"}</span></div><Plus size={14}/></button>)}</div></div></aside>;
-}
+export function PanelForge() {
+  const [project, setProject] = useState<PanelProject>(() => {
+    const fresh = sampleProject();
+    if (typeof window === "undefined") return fresh;
+    const raw = localStorage.getItem("panelforge-project");
+    if (!raw) return fresh;
+    try {
+      return normalizeProject(JSON.parse(raw));
+    } catch {
+      return fresh;
+    }
+  });
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [view, setView] = useState<"2d" | "3d">("2d");
+  const [exporting, setExporting] = useState(false);
+  const [customizing, setCustomizing] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
 
-function CustomComponentModal({close,create}:{close:()=>void;create:(definition:PanelComponentDefinition)=>void}){
-  const [name,setName]=useState("Vlastní modul"),[width,setWidth]=useState(40),[height,setHeight]=useState(25),[depth,setDepth]=useState(12);
-  const finish=()=>create({id:`custom-${crypto.randomUUID()}`,name,category:"Mikrokontroléry",verificationStatus:"custom",pcb:{width,height,thickness:1.6},rearEnvelope:{width,height,depth},mountingHoles:[],serviceZones:[{type:"maintenance",width:width+10,height:height+10,depth:depth+15}],compatibleMountTypes:["standoffs","snapFit","slideRails","raisedPlatform","retainingFrame"],tags:["vlastní"]});
-  return <div className="modal-backdrop"><div className="modal"><div className="modal-head"><div><h2>Vlastní komponenta</h2><p>Komponenta se uloží do lokální knihovny projektu.</p></div><button className="btn icon" onClick={close}><X size={16}/></button></div><div className="field"><label>Název</label><input value={name} onChange={e=>setName(e.target.value)}/></div><div className="field-row"><div className="field"><label>Šířka PCB <span>mm</span></label><input type="number" min="1" value={width} onChange={e=>setWidth(Number(e.target.value))}/></div><div className="field"><label>Výška PCB <span>mm</span></label><input type="number" min="1" value={height} onChange={e=>setHeight(Number(e.target.value))}/></div></div><div className="field"><label>Celková výška <span>mm</span></label><input type="number" min="1" value={depth} onChange={e=>setDepth(Number(e.target.value))}/></div><div className="modal-actions"><button className="btn" onClick={close}>Zrušit</button><button className="btn primary" disabled={!name||width<=0||height<=0||depth<=0} onClick={finish}>Uložit a vložit</button></div></div></div>;
-}
+  useEffect(() => {
+    const timer = setTimeout(
+      () => localStorage.setItem("panelforge-project", JSON.stringify(project)),
+      500,
+    );
+    return () => clearTimeout(timer);
+  }, [project]);
 
-function Properties({project,setProject,selected,createMount}:{project:PanelProject;setProject:React.Dispatch<React.SetStateAction<PanelProject>>;selected:string|null;createMount:(type:ComponentMountType)=>void}){
-  const element=project.elements.find(e=>e.id===selected),definition=element?.componentDefinitionId?componentById(element.componentDefinitionId,project.customComponents):undefined,[mountType,setMountType]=useState<ComponentMountType>("standoffs"),panel=(key:string,value:number)=>setProject(p=>({...p,panel:{...p.panel,[key]:value}})),change=(key:string,value:number|string)=>setProject(p=>({...p,elements:p.elements.map(e=>e.id===selected?{...e,[key]:value}:e)}));
-  const number=(label:string,value:number,onChange:(value:number)=>void)=><div className="field"><label>{label}<span>mm</span></label><input type="number" step=".1" value={value} onChange={e=>onChange(Number(e.target.value))}/></div>;
-  return <aside className="sidebar right"><div className="section"><div className="section-title">{element?"Vlastnosti komponenty":"Parametry panelu"}<Hexagon size={14}/></div>{element?<><div className="field"><label>Název</label><input value={element.name} onChange={e=>change("name",e.target.value)}/></div><div className="field-row">{number("Pozice X",element.x,v=>change("x",v))}{number("Pozice Y",element.y,v=>change("y",v))}</div>{element.diameter?number("Průměr",element.diameter,v=>change("diameter",v)):<div className="field-row">{number("Šířka",element.width??10,v=>change("width",v))}{number("Výška",element.height??10,v=>change("height",v))}</div>}{number("Rotace",element.rotation,v=>change("rotation",v))}{element.verificationStatus==="approximate"&&<div className="notice"><AlertTriangle size={13}/>Rozměry jsou orientační. Před výrobou součástku přeměřte.</div>}{definition&&definition.compatibleMountTypes.length>0&&<><div className="field"><label>Typ držáku</label><select value={mountType} onChange={e=>setMountType(e.target.value as ComponentMountType)}>{definition.compatibleMountTypes.filter(type=>type!=="custom").map(type=><option key={type} value={type}>{mountLabels[type]}</option>)}</select></div><button className="btn primary wide" onClick={()=>createMount(mountType)}><Wrench size={15}/>Vytvořit držák</button></>}{project.mounts.filter(m=>m.sourceElementId===element.id).map(m=><div className="mount-card" key={m.id}><b>{mountLabels[m.type]}</b><span>{m.integrated?"integrovaný":"samostatný"} · výška {m.mountHeight} mm</span></div>)}</>:<><div className="field-row">{number("Šířka",project.panel.width,v=>panel("width",v))}{number("Výška",project.panel.height,v=>panel("height",v))}</div><div className="field-row">{number("Tloušťka",project.panel.thickness,v=>panel("thickness",v))}{number("Rádius rohů",project.panel.cornerRadius,v=>panel("cornerRadius",v))}</div><div className="field"><label>Materiál</label><select value={project.panel.material} onChange={e=>setProject(p=>({...p,panel:{...p.panel,material:e.target.value}}))}><option>PETG</option><option>PLA</option><option>ABS</option><option>ASA</option><option>TPU</option><option>Hliník</option><option>Akryl</option></select></div><div className="field"><label>Barva náhledu</label><input type="color" value={project.panel.previewColor} onChange={e=>setProject(p=>({...p,panel:{...p.panel,previewColor:e.target.value}}))}/></div>{number("Bezpečný okraj",project.editor.safeMargin,v=>setProject(p=>({...p,editor:{...p.editor,safeMargin:v}})))}{number("Mřížka",project.editor.gridSize,v=>setProject(p=>({...p,editor:{...p.editor,gridSize:v}})))}{number("Tolerance",project.manufacturing.globalClearance,v=>setProject(p=>({...p,manufacturing:{...p.manufacturing,globalClearance:v}})))}</>}</div></aside>;
-}
+  const addComponent = (definition: LibraryDefinition) => {
+    const element: PanelElement = {
+      id: crypto.randomUUID(),
+      name: definition.name,
+      category: definition.category,
+      shape: definition.shape,
+      operation: definition.cutout ? "cutThrough" : "additive",
+      feature: "cutout",
+      componentDefinitionId: definition.id,
+      verificationStatus: definition.verificationStatus,
+      x: project.panel.width / 2,
+      y: project.panel.height / 2,
+      width: definition.width,
+      height: definition.height,
+      diameter: definition.diameter,
+      rotation: 0,
+      locked: false,
+      hidden: false,
+    };
+    const source = componentById(definition.id, project.customComponents);
+    const zones = (source?.serviceZones ?? []).map((zone) => ({
+      id: crypto.randomUUID(),
+      sourceElementId: element.id,
+      type: zone.type,
+      x: element.x,
+      y: element.y,
+      z: 0,
+      width: zone.width,
+      height: zone.height,
+      depth: zone.depth,
+      hidden: false,
+    }));
+    setProject((current) => ({
+      ...current,
+      elements: [...current.elements, element],
+      serviceZones: [...current.serviceZones, ...zones],
+    }));
+    setSelectedIds([element.id]);
+  };
 
-function ExportModal({project,close}:{project:PanelProject;close:()=>void}){
-  const [format,setFormat]=useState<"stl"|"3mf">("3mf"),[busy,setBusy]=useState(false),approximate=project.elements.filter(element=>element.verificationStatus==="approximate");
-  const generate=async()=>{if(approximate.length&&!confirm(`Projekt obsahuje ${approximate.length} orientačních komponent. Exportovat i tak?`))return;setBusy(true);try{let blob:Blob;if(project.mounts.length){const base=process.env.NEXT_PUBLIC_PANELFORGE_API??"http://localhost:8000",response=await fetch(`${base}/api/generate/${format}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({project})});if(!response.ok)throw new Error((await response.json().catch(()=>null))?.detail??"Přesný CAD backend není dostupný.");blob=await response.blob()}else blob=format==="stl"?stlBlob(project):threeMfBlob(project);download(blob,`${slug(project.name)}.${format}`);close()}catch(error){alert(error instanceof Error?error.message:"Export selhal.")}finally{setBusy(false)}};
-  return <div className="modal-backdrop" onMouseDown={e=>e.target===e.currentTarget&&close()}><div className="modal"><div className="modal-head"><div><h2>Výrobní export</h2><p>{project.mounts.length?"Přesný CadQuery model s držáky.":"Uzavřený panel ve skutečném měřítku."}</p></div><button className="btn icon" onClick={close}><X size={16}/></button></div><div className="export-cards"><button className={`export-card ${format==="3mf"?"active":""}`} onClick={()=>setFormat("3mf")}><b>3MF · doporučeno</b><span>Pojmenované samostatné objekty</span></button><button className={`export-card ${format==="stl"?"active":""}`} onClick={()=>setFormat("stl")}><b>Binární STL</b><span>Integrovaný výrobní díl</span></button></div>{approximate.length>0&&<div className="notice"><AlertTriangle size={13}/>{approximate.map(item=>item.name).join(", ")}</div>}<div className="summary"><div><b>{project.panel.width} × {project.panel.height}</b><span>Rozměr mm</span></div><div><b>{project.elements.length}</b><span>Komponent</span></div><div><b>{project.mounts.length}</b><span>Držáků</span></div><div><b>{1+project.mounts.filter(m=>!m.integrated).length}</b><span>Objektů</span></div></div><div className="modal-actions"><button className="btn" onClick={()=>download(bomCsvBlob(project),`${slug(project.name)}-kusovnik.csv`)}>Kusovník CSV</button><button className="btn" onClick={()=>download(bomJsonBlob(project),`${slug(project.name)}-kusovnik.json`)}>Kusovník JSON</button><button className="btn" onClick={close}>Zrušit</button><button className="btn primary" disabled={busy} onClick={generate}><Download size={15}/>{busy?"Generuji…":"Vygenerovat"}</button></div></div></div>;
-}
+  const addCustom = (source: PanelComponentDefinition) => {
+    const definition: LibraryDefinition = {
+      id: source.id,
+      name: source.name,
+      category: source.category,
+      shape: "rectangle",
+      width: source.pcb?.width,
+      height: source.pcb?.height,
+      cutout: false,
+      verificationStatus: "custom",
+      compatibleMountTypes: source.compatibleMountTypes,
+      modes: ["internalPanel", "componentMount", "rackPanel"],
+    };
+    setProject((current) => ({
+      ...current,
+      customComponents: [...current.customComponents, source],
+    }));
+    setCustomizing(false);
+    addComponent(definition);
+  };
 
-export function PanelForge(){
-  const [project,setProject]=useState<PanelProject>(()=>{const fresh=sampleProject();if(typeof window!=="undefined"){const raw=localStorage.getItem("panelforge-project");if(raw)try{const parsed=JSON.parse(raw);if(parsed.panel&&Array.isArray(parsed.elements))return{...fresh,id:parsed.id??fresh.id,name:parsed.name??fresh.name,projectType:["frontPanel","internalPanel","componentMount","rackPanel","template"].includes(parsed.projectType)?parsed.projectType:"frontPanel",panel:{...fresh.panel,...parsed.panel},manufacturing:{...fresh.manufacturing,...parsed.manufacturing},editor:{...fresh.editor,...parsed.editor},elements:parsed.elements.map((item:PanelElement)=>({...item,feature:item.feature??"cutout"})),mounts:parsed.mounts??[],serviceZones:parsed.serviceZones??[],constructionGeometry:parsed.constructionGeometry??[],constraints:parsed.constraints??[],customComponents:parsed.customComponents??[],version:6}}catch{}}return fresh}),[selected,setSelected]=useState<string|null>(null),[view,setView]=useState<"2d"|"3d">("2d"),[exporting,setExporting]=useState(false),[customizing,setCustomizing]=useState(false),file=useRef<HTMLInputElement>(null);
-  useEffect(()=>{const timer=setTimeout(()=>localStorage.setItem("panelforge-project",JSON.stringify(project)),500);return()=>clearTimeout(timer)},[project]);
-  const add=(definition:LibraryDefinition)=>{const element:PanelElement={id:crypto.randomUUID(),name:definition.name,category:definition.category,shape:definition.shape,operation:definition.cutout?"cutThrough":"additive",feature:"cutout",componentDefinitionId:definition.id,verificationStatus:definition.verificationStatus,x:project.panel.width/2,y:project.panel.height/2,width:definition.width,height:definition.height,diameter:definition.diameter,rotation:0,locked:false,hidden:false},source=componentById(definition.id,project.customComponents),zones=(source?.serviceZones??[]).map(zone=>({id:crypto.randomUUID(),sourceElementId:element.id,type:zone.type,x:element.x,y:element.y,z:0,width:zone.width,height:zone.height,depth:zone.depth,hidden:false}));setProject(p=>({...p,elements:[...p.elements,element],serviceZones:[...p.serviceZones,...zones]}));setSelected(element.id)};
-  const addCustom=(source:PanelComponentDefinition)=>{const definition:LibraryDefinition={id:source.id,name:source.name,category:source.category,shape:"rectangle",width:source.pcb?.width,height:source.pcb?.height,cutout:false,verificationStatus:"custom",compatibleMountTypes:source.compatibleMountTypes,modes:["internalPanel","componentMount","rackPanel"]},element:PanelElement={id:crypto.randomUUID(),name:source.name,category:source.category,shape:"rectangle",operation:"additive",feature:"cutout",componentDefinitionId:source.id,verificationStatus:"custom",x:project.panel.width/2,y:project.panel.height/2,width:definition.width,height:definition.height,rotation:0,locked:false,hidden:false},zones=(source.serviceZones??[]).map(zone=>({id:crypto.randomUUID(),sourceElementId:element.id,type:zone.type,x:element.x,y:element.y,z:0,width:zone.width,height:zone.height,depth:zone.depth,hidden:false}));setProject(p=>({...p,customComponents:[...p.customComponents,source],elements:[...p.elements,element],serviceZones:[...p.serviceZones,...zones]}));setSelected(element.id);setCustomizing(false)};
-  const saveJson=()=>download(new Blob([JSON.stringify(project,null,2)],{type:"application/json"}),`${slug(project.name)}.json`),importJson=(f:File)=>{const reader=new FileReader();reader.onload=()=>{try{const data=JSON.parse(String(reader.result));if(!data.panel||!Array.isArray(data.elements))throw Error();const fresh=sampleProject();setProject({...fresh,id:data.id??fresh.id,name:data.name??fresh.name,projectType:["frontPanel","internalPanel","componentMount","rackPanel","template"].includes(data.projectType)?data.projectType:"frontPanel",panel:{...fresh.panel,...data.panel},manufacturing:{...fresh.manufacturing,...data.manufacturing},editor:{...fresh.editor,...data.editor},elements:data.elements.map((item:PanelElement)=>({...item,feature:item.feature??"cutout"})),mounts:data.mounts??[],serviceZones:data.serviceZones??[],constructionGeometry:data.constructionGeometry??[],constraints:data.constraints??[],customComponents:data.customComponents??[],version:6})}catch{alert("Soubor není platný projekt PanelForge.")}};reader.readAsText(f)},remove=()=>{if(selected){setProject(p=>({...p,elements:p.elements.filter(e=>e.id!==selected),mounts:p.mounts.filter(m=>m.sourceElementId!==selected),serviceZones:p.serviceZones.filter(z=>z.sourceElementId!==selected)}));setSelected(null)}};
-  useEffect(()=>{const key=(event:KeyboardEvent)=>{if((event.target as HTMLElement).matches("input,select,textarea"))return;if(event.key==="Delete")remove();if(event.key==="Escape")setSelected(null);if(event.ctrlKey&&event.key==="s"){event.preventDefault();saveJson()}};addEventListener("keydown",key);return()=>removeEventListener("keydown",key)});
-  const setMode=(mode:DesignerMode)=>setProject(p=>({...p,projectType:mode}));
-  const createMount=(type:ComponentMountType)=>{const element=project.elements.find(item=>item.id===selected);if(!element)return;const width=(element.width??element.diameter??20)+.6,height=(element.height??element.diameter??20)+.6;setProject(p=>({...p,mounts:[...p.mounts,{id:crypto.randomUUID(),sourceElementId:element.id,name:`${mountLabels[type]} · ${element.name}`,type,x:element.x,y:element.y,z:0,width,height,mountHeight:8,baseThickness:2,clearance:.3,wallThickness:2,holeDiameter:3.2,integrated:type!=="retainingFrame",insertionDirection:"top",removalDirection:"top"}]}))};
-  const issueCount=project.elements.filter(element=>{const rx=element.diameter?(element.diameter/2):(element.width??0)/2,ry=element.diameter?(element.diameter/2):(element.height??0)/2;return element.x-rx<0||element.y-ry<0||element.x+rx>project.panel.width||element.y+ry>project.panel.height}).length;
-  return <main className="app"><header className="topbar"><div className="brand"><div className="brandmark"><Hexagon size={20}/></div><div><b>PanelForge</b><small>Technické panely</small></div></div><input className="project-name" value={project.name} onChange={e=>setProject(p=>({...p,name:e.target.value}))}/><div className="mode-tabs">{(Object.keys(modeLabels) as DesignerMode[]).map(mode=><button key={mode} className={project.projectType===mode?"active":""} onClick={()=>setMode(mode)}>{modeLabels[mode]}</button>)}</div><div className="top-actions"><button className="btn" onClick={()=>setProject(sampleProject())}><Plus size={15}/><span>Nový</span></button><button className="btn" onClick={saveJson}><Save size={15}/><span>JSON</span></button><button className="btn" onClick={()=>file.current?.click()}><Upload size={15}/><span>Načíst</span></button><input ref={file} hidden type="file" accept=".json" onChange={e=>e.target.files?.[0]&&importJson(e.target.files[0])}/><button className="btn hide-sm" onClick={()=>download(svgBlob(project),`${slug(project.name)}.svg`)}><FileDown size={15}/><span>SVG</span></button><div className="segmented"><button className={view==="2d"?"active":""} onClick={()=>setView("2d")}>2D</button><button className={view==="3d"?"active":""} onClick={()=>setView("3d")}>3D</button></div><button className="btn primary" onClick={()=>setExporting(true)}><Download size={15}/><span>Exportovat</span></button></div></header>
-    <div className="main"><Library add={add} mode={project.projectType} custom={project.customComponents} openCustom={()=>setCustomizing(true)}/>{view==="2d"?<Editor project={project} setProject={setProject} selected={selected} setSelected={setSelected}/>:<Preview3D project={project}/>}<Properties project={project} setProject={setProject} selected={selected} createMount={createMount}/></div>
-    <footer className="status"><span><b>{project.elements.length}</b> komponent</span><span><b>{project.mounts.length}</b> držáků</span><span><b>{project.serviceZones.length}</b> servisních zón</span><span><b>{issueCount}</b> chyb</span><span className="online">● Model v6</span></footer>
-    {selected&&<button title="Odstranit vybraný prvek" onClick={remove} style={{position:"fixed",right:286,bottom:48,zIndex:5}} className="btn"><Trash2 size={14}/>Odstranit</button>}{exporting&&<ExportModal project={project} close={()=>setExporting(false)}/>} {customizing&&<CustomComponentModal close={()=>setCustomizing(false)} create={addCustom}/>}</main>;
+  const saveJson = () =>
+    download(
+      new Blob([JSON.stringify(project, null, 2)], { type: "application/json" }),
+      `${slug(project.name)}.json`,
+    );
+
+  const importJson = (source: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        setProject(normalizeProject(JSON.parse(String(reader.result))));
+        setSelectedIds([]);
+      } catch {
+        alert("Soubor není platný projekt PanelForge.");
+      }
+    };
+    reader.readAsText(source);
+  };
+
+  const remove = () => {
+    if (!selectedIds.length) return;
+    const ids = new Set(selectedIds);
+    setProject((current) => ({
+      ...current,
+      elements: current.elements.filter((element) => !ids.has(element.id)),
+      mounts: current.mounts.filter((mount) => !ids.has(mount.sourceElementId)),
+      serviceZones: current.serviceZones.filter((zone) => !ids.has(zone.sourceElementId)),
+    }));
+    setSelectedIds([]);
+  };
+
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if ((event.target as HTMLElement).matches("input,select,textarea")) return;
+      if (event.key === "Delete") remove();
+      if (event.key === "Escape") setSelectedIds([]);
+      if (event.ctrlKey && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        saveJson();
+      }
+    };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  });
+
+  const createMount = (type: ComponentMountType) => {
+    const selected = selectedIds.at(-1);
+    const element = project.elements.find((item) => item.id === selected);
+    if (!element) return;
+    const width = (element.width ?? element.diameter ?? 20) + 0.6;
+    const height = (element.height ?? element.diameter ?? 20) + 0.6;
+    setProject((current) => ({
+      ...current,
+      mounts: [
+        ...current.mounts,
+        {
+          id: crypto.randomUUID(),
+          sourceElementId: element.id,
+          name: `${mountLabels[type]} · ${element.name}`,
+          type,
+          x: element.x,
+          y: element.y,
+          z: 0,
+          width,
+          height,
+          mountHeight: 8,
+          baseThickness: 2,
+          clearance: 0.3,
+          wallThickness: 2,
+          holeDiameter: 3.2,
+          integrated: type !== "retainingFrame",
+          insertionDirection: "top",
+          removalDirection: "top",
+        },
+      ],
+    }));
+  };
+
+  return (
+    <>
+      <EditorShell
+        project={project}
+        setProject={setProject}
+        selectedIds={selectedIds}
+        setSelectedIds={setSelectedIds}
+        view={view}
+        setView={setView}
+        addComponent={addComponent}
+        openCustomComponent={() => setCustomizing(true)}
+        createMount={createMount}
+        onNew={() => {
+          setProject(sampleProject());
+          setSelectedIds([]);
+        }}
+        onOpen={() => file.current?.click()}
+        onSave={saveJson}
+        onExportSvg={() => download(svgBlob(project), `${slug(project.name)}.svg`)}
+        onExportJson={saveJson}
+        onExportManufacturing={() => setExporting(true)}
+        onDelete={remove}
+        onModeChange={(mode) => setProject((current) => ({ ...current, projectType: mode }))}
+      />
+      <input
+        ref={file}
+        hidden
+        type="file"
+        accept=".json"
+        onChange={(event) => event.target.files?.[0] && importJson(event.target.files[0])}
+      />
+      {exporting && <ExportModal project={project} close={() => setExporting(false)} />}
+      {customizing && <CustomComponentModal close={() => setCustomizing(false)} create={addCustom} />}
+    </>
+  );
 }

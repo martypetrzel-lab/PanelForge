@@ -54,7 +54,7 @@ Funguje přichycení k mřížce, středu panelu a osám ostatních prvků. Klá
 
 ## 9. 2D editor
 
-2D editor zobrazuje obrys panelu, bezpečný okraj, výřezy, komponenty, držáky a průhledné servisní zóny. Prvky lze přesouvat, přesně umístit a odstranit.
+2D editor používá responzivní CAD rozložení s knihovnou komponent, centrální pracovní plochou, inspectorem vlastností, kompaktním toolbarem a stavovým řádkem. Pracovní plocha se měří přes `ResizeObserver`; panel se centruje pouze uvnitř ní. Podporuje zoom ke kurzoru, posun prostředním tlačítkem nebo kombinací Space + levé tlačítko, vícenásobný výběr a přizpůsobení klávesou F. Šířky a stav bočních panelů se ukládají lokálně.
 
 ## 10. 3D náhled
 
@@ -84,6 +84,7 @@ SVG používá skutečné rozměry v milimetrech a vrstvy `PANEL_OUTLINE`, `CUTO
 
 ```text
 app/                    frontend a editor
+app/components/editor/  modulární CAD rozhraní a viewport
 app/lib/                datový model, knihovna a exporty
 backend/app/            FastAPI a CadQuery geometrie
 backend/tests/          backendové výrobní testy
@@ -176,6 +177,8 @@ npm run test
 npm run test:exports
 npm run build
 npm run test:e2e
+npx playwright install chromium
+npm run test:layout
 ```
 
 Backend ze složky `backend`:
